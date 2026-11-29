@@ -56,7 +56,7 @@ export function initNav(switchTo?: (service: Service) => void): void {
       const service = a.dataset['nav'] as Service;
       if (menu.open) menu.close();
       // On the home page, switch in place; elsewhere, follow the link.
-      if (!switchTo || serviceOf(window.location.pathname) === null || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return;
+      if (!switchTo || el('create').hidden || serviceOf(window.location.pathname) === null || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return;
       if (window.location.pathname !== '/' && window.location.pathname !== '/chat') return;
       ev.preventDefault();
       if (window.location.pathname !== HOME[service]) history.pushState(null, '', HOME[service]);
@@ -68,6 +68,10 @@ export function initNav(switchTo?: (service: Service) => void): void {
     window.addEventListener('popstate', () => {
       const service = serviceOf(window.location.pathname);
       if (!service || (window.location.pathname !== '/' && window.location.pathname !== '/chat')) return;
+      if (el('create').hidden) {
+        window.location.reload();
+        return;
+      }
       mark(service, window.location.pathname);
       switchTo(service);
     });

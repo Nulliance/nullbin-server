@@ -91,7 +91,11 @@ jobs:
           ocaml-compiler: "4.14"
           dune-cache: false
       - name: install ProVerif
-        run: opam install -y "proverif.${PROVERIF_VERSION}"
+        # opam's proverif package needs GTK 2 (lablgtk); refresh the package
+        # index first, or apt can 404 on a stale runner image.
+        run: |
+          sudo apt-get update -qq
+          opam install -y "proverif.${PROVERIF_VERSION}"
         env:
           PROVERIF_VERSION: "2.05"
       - name: run all models and compare with proverif/expected.txt

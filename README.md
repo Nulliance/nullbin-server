@@ -10,11 +10,18 @@ server only ever stores data it cannot read. No accounts, no database.
 - **Null Chat**: a temporary end-to-end encrypted group chat, kept only in
   the server's memory, that deletes itself.
 
+Pastes also work from the terminal with
+[`nullbin-cli`](https://github.com/Nulliance/nullbin-cli), a signed static
+command-line client and Go library. It encrypts and decrypts on your own
+machine, so you do not have to trust JavaScript served by the website, and
+it works with any Nullbin server and makes the same links as the web app.
+
 ## Start here
 
 | I want to… | Go to |
 |---|---|
 | Learn how to use Nullbin | [Using Nullbin](#using-nullbin) |
+| Use pastes from the command line or a Go program | [`nullbin-cli`](https://github.com/Nulliance/nullbin-cli) |
 | Try it on my own computer | [Try it locally](#try-it-locally) |
 | Host it for others | [Choose a setup](#choose-a-setup), then [Option A](#option-a-one-server-recommended) or [Option B](#option-b-separate-hosting) |
 | Update, check or manage my server | [Run your server](#run-your-server) |

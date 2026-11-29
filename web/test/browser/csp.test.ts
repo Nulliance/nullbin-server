@@ -1649,6 +1649,29 @@ test('the menu: one link per service, the current one marked; phones get a full-
   await h.page.click('.nb-nav [data-nav="chat"]');
   await h.page.waitForURL(`${origin}/chat`);
   await h.page.waitForSelector('#room-create-form', { state: 'visible' });
+
+  // From the post-create result, navbar navigation must leave the document.
+  await goto(h, `${origin}/`);
+  await h.page.fill('#text', 'navbar result navigation regression');
+  await h.page.click('#create-submit');
+  await h.page.waitForSelector('#result', { state: 'visible', timeout: 60_000 });
+  await h.page.click('.nb-nav [data-nav="chat"]');
+  await h.page.waitForURL(`${origin}/chat`);
+  await h.page.waitForSelector('#room-create-form', { state: 'visible' });
+  assert.equal(await h.page.isVisible('#result'), false);
+
+  // Back from a result reached after an in-place service switch must reload.
+  await h.page.click('.nb-nav [data-nav="paste"]');
+  await h.page.waitForURL(`${origin}/`);
+  await h.page.waitForSelector('#create-form', { state: 'visible' });
+  await h.page.fill('#text', 'navbar result back-navigation regression');
+  await h.page.click('#create-submit');
+  await h.page.waitForSelector('#result', { state: 'visible', timeout: 60_000 });
+  await h.page.goBack();
+  await h.page.waitForURL(`${origin}/chat`);
+  await h.page.waitForSelector('#room-create-form', { state: 'visible' });
+  assert.equal(await h.page.isVisible('#result'), false);
+
   await h.check(/status of 404/);
   await h.context.close();
 });

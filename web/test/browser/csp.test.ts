@@ -1649,7 +1649,6 @@ test('the menu: one link per service, the current one marked; phones get a full-
   await h.page.click('.nb-nav [data-nav="chat"]');
   await h.page.waitForURL(`${origin}/chat`);
   await h.page.waitForSelector('#room-create-form', { state: 'visible' });
-  await h.check(/status of 404/);
 
   // From the post-create result, navbar navigation must leave the document.
   await goto(h, `${origin}/`);

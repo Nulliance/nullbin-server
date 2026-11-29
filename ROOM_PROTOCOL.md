@@ -468,6 +468,11 @@ proverif proverif/split.pv
 (Without a local install: build an image from `ocaml/opam` with
 `opam install proverif.2.05`, and run it with the repository mounted.)
 
+`proverif/check.sh` runs all four and compares every result (35 in all)
+with `proverif/expected.txt`; CI runs it on every push and pull request, so
+a change that flips any result fails the build. After an intended change to
+a model, rerun it with `--update` and review the diff of `expected.txt`.
+
 | Property | outsider | member | password |
 |---|---|---|---|
 | G3: only the honest joiners' keys are admitted for their places | holds | holds | holds, although the attacker has Alice's link |

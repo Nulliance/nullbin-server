@@ -1,0 +1,39 @@
+== outsider
+RESULT event(Admitted(s1,k,b)) ==> event(Joining(s1,k,b)) is true.
+RESULT event(Admitted(s2,k,b)) ==> event(Joining(s2,k,b)) is true.
+RESULT event(Admitted(s3,k,b)) ==> event(Joining(s3,k,b)) is true.
+RESULT event(Received(r,s1,t)) ==> event(Sent(s1,r,t)) is true.
+RESULT event(Received(r,s2,t)) ==> event(Sent(s2,r,t)) is true.
+RESULT not attacker_p1(secretMsg[]) is true.
+RESULT not attacker_p1(roster[]) is true.
+RESULT not event(Received(s2,s1,secretMsg[])) is false.
+RESULT not event(Admitted(s2,k,b)) is false.
+== member
+RESULT event(Admitted(s1,k,b)) ==> event(Joining(s1,k,b)) is true.
+RESULT event(Admitted(s2,k,b)) ==> event(Joining(s2,k,b)) is true.
+RESULT event(AcceptMember(r,s1,k)) ==> event(Joining(s1,k,b)) is true.
+RESULT event(AcceptMember(r,s2,k)) ==> event(Joining(s2,k,b)) is true.
+RESULT event(Received(r,s1,t)) ==> event(Sent(s1,r,t)) is true.
+RESULT event(Received(r,s2,t)) ==> event(Sent(s2,r,t)) is true.
+RESULT not attacker_p1(secretMsg[]) is true.
+RESULT not event(Received(s2,s1,secretMsg[])) is false.
+RESULT not event(Admitted(s2,k,b)) is false.
+== password
+RESULT event(Admitted(s1,k,b)) ==> event(Joining(s1,k,b)) is true.
+RESULT event(Admitted(s2,k,b)) ==> event(Joining(s2,k,b)) is true.
+RESULT event(AcceptMember(r,s1,k)) ==> event(Joining(s1,k,b)) is true.
+RESULT event(Received(r,s1,t)) ==> event(Sent(s1,r,t)) is true.
+RESULT not attacker_p1(secretMsg[]) is true.
+RESULT not attacker_p1(roster[]) is true.
+RESULT not attacker_p1(pw[]) is true.
+RESULT Weak secret pw is false.
+RESULT not event(Received(s2,s1,secretMsg[])) is false.
+RESULT not event(Admitted(s1,k,b)) is false.
+== split
+RESULT not event(Split(rd_6,sA)) is true.
+RESULT event(Took(rd_6,sA,p_4,h_20)) ==> event(Made(sA,p_4,h_20)) is true.
+RESULT event(Prev(rd_6,sA,p_4,h_20)) && p_4 ≠ none ==> event(Made(sA,p_4,h_20)) is true.
+RESULT event(Took(x_4,sA,p_4,h1)) && event(Took(y,sA,p_4,h2)) ==> h1 = h2 is true.
+RESULT event(Followed(rd_6,sM,p_4,h1,h2)) ==> h1 = h2 || event(Split(rd_6,sM)) is true.
+RESULT not (event(Prev(rd_6,sA,p_4,h_20)) && p_4 ≠ none) is false.
+RESULT not event(Split(rd_6,sM)) is false.

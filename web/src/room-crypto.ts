@@ -12,7 +12,7 @@
 //    (sealed to them in the creator's admit), padded to one size: the room
 //    key alone, which every invite link carries, shows none of them.
 //
-// 2. Messages (version 2), with forward secrecy ("sender keys", as in Signal
+// 2. Messages (version 3), with forward secrecy ("sender keys", as in Signal
 //    and WhatsApp groups). Every member has their own sending chain: a 32-byte
 //    chain key CK that steps forward after each message,
 //      message key  = crypto_kdf(CK, 1, "nbrmmsgk")
@@ -36,7 +36,7 @@
 //
 // Wire formats (what the server stores):
 //   control: 1 || nonce (24) || AEAD(plaintext, AD = "nullbin room v1 <room> <slot>")
-//   message: 2 || generation (4, BE) || index (4, BE) || nonce (24) ||
+//   message: 3 || generation (4, BE) || index (4, BE) || nonce (24) ||
 //            AEAD(plaintext, key = message key,
 //                 AD = "nullbin room msg v1 <room> <slot> <generation> <index>") ||
 //            outer signature (64): Ed25519, by the sender, over everything

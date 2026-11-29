@@ -8,7 +8,7 @@ import (
 )
 
 // Startup takes over its data directory (0700, its own folders), so it
-// refuses one that is a link or already holds other things (audit A16).
+// refuses one that is a link or already holds other things.
 func TestOpenRefusesDirectoriesItShouldNotTakeOver(t *testing.T) {
 	limits := Limits{MaxBytes: 1 << 20, MaxPending: 8}
 	busy := t.TempDir()

@@ -3166,7 +3166,7 @@ test('Null Chat: replies to a file keep its extension visible, are not marked ed
 });
 
 test('burn after reading: leaving at the warning lets go of the link, so Back cannot use an open', async () => {
-  // Audit A7: the warning kept the key, and a page restored with Back could
+  // The warning kept the key, and a page restored with Back could
   // still be opened, using an open the first reader never used.
   const { share } = await createPaste({ text: 'not opened yet', burn: true });
   const h = await open();
@@ -3193,7 +3193,7 @@ test('burn after reading: leaving at the warning lets go of the link, so Back ca
 });
 
 test('a draft cloned from a burn paste is not cleared when leaving it later', async () => {
-  // Audit A14: the burn paste's leave handler stayed after Clone, and later
+  // The burn paste's leave handler stayed after Clone, and later
   // replaced the draft (or a new paste's result) with "cleared".
   const { share } = await createPaste({ text: 'clone me', burn: true });
   const h = await open();
@@ -3215,7 +3215,7 @@ test('a draft cloned from a burn paste is not cleared when leaving it later', as
 });
 
 test('on /chat, a pasted image never lands in the hidden paste draft', async () => {
-  // Audit A15: the paste form is hidden on /chat, but its clipboard handler
+  // The paste form is hidden on /chat, but its clipboard handler
   // still attached images pasted anywhere on the page.
   const h = await open();
   const pasteImage = () => h.page.evaluate(() => {
@@ -3237,7 +3237,7 @@ test('on /chat, a pasted image never lands in the hidden paste draft', async () 
 });
 
 test('Null Chat: Revoke needs its own confirmation for each invite', async (t) => {
-  // Audit A13: "Sure? Revoke it" survived closing the dialog, so one click
+  // "Sure? Revoke it" survived closing the dialog, so one click
   // could revoke a newer invite without asking.
   await restartAPI();
   t.after(() => restartAPI());
@@ -3268,7 +3268,7 @@ test('Null Chat: Revoke needs its own confirmation for each invite', async (t) =
 });
 
 test('Null Chat: an invite that expired before the creator could let them in is closed at once, without blaming them', { timeout: 90_000 }, async (t) => {
-  // Audit A11: the creator's tab retried the refused admit on every check for
+  // The creator's tab retried the refused admit on every check for
   // minutes, then said the invite was used after it expired, though it was
   // used in time. The server answers an admit for an expired place with 404;
   // here it is made to, with the members list saying the place expired.
@@ -3309,7 +3309,7 @@ test('Null Chat: an invite that expired before the creator could let them in is 
 });
 
 test('Null Chat: a member who only reads sends receipts on their own, shown to nobody', { timeout: 120_000 }, async (t) => {
-  // Version 3 (audit A2): a member shown a different message than the
+  // Version 3: a member shown a different message than the
   // others is found even if they never write, because their tab sends what
   // it read after a while. Bob's clock is fast-forwarded past the wait.
   await restartAPI();

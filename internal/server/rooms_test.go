@@ -398,7 +398,7 @@ func TestRoomLongPollWaitValidationAndWake(t *testing.T) {
 
 // Requests anyone can make, with wrong tokens, are charged to their own
 // budget: from the owner's own network they can no longer stop the owner
-// inviting or self-destructing, or a member posting (audit A5).
+// inviting or self-destructing, or a member posting.
 func TestRoomStrangersCannotUseUpMembersBudgets(t *testing.T) {
 	e := roomEnv(t)
 	c := createRoom(t, e)

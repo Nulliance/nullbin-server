@@ -75,7 +75,7 @@ func openChunk(t *testing.T, addr string, c createResponse, xff string) net.Conn
 	return conn
 }
 
-// Reproduces the audit finding: one client holding every upload slot with
+// Regression test: one client holding every upload slot with
 // stalled bodies made other clients' uploads fail with 503.
 func TestOneClientCannotHoldAllUploadSlots(t *testing.T) {
 	e := newEnv(t, func(c *Config) {

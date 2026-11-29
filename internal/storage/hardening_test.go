@@ -10,7 +10,7 @@ import (
 
 // A paste whose blob is missing or the wrong size can never be served, so
 // the sweep removes it instead of letting it hold quota until it expires
-// (audit A10). Intact pastes stay.
+// Intact pastes stay.
 func TestSweepRemovesPastesWithBrokenBlobs(t *testing.T) {
 	s, _, dir := newTestStore(t)
 	content := bytes.Repeat([]byte{7}, 4096)
@@ -40,7 +40,7 @@ func TestSweepRemovesPastesWithBrokenBlobs(t *testing.T) {
 }
 
 // Each paste has its own turn for limited opens: holding one does not make
-// another paste wait (audit A9, where one lock for all did).
+// another paste wait (as one lock for all once did).
 func TestLimitedOpensOfDifferentPastesDoNotWait(t *testing.T) {
 	s, _, _ := newTestStore(t)
 	unlockA := s.readLock("a")

@@ -101,7 +101,7 @@ func TestConfigRejectsBadValues(t *testing.T) {
 		"NULLBIN_TRUSTED_PROXIES=11.0.0.0/8",
 		"NULLBIN_TRUSTED_PROXIES=104.0.0.0/11",
 		"NULLBIN_TRUSTED_PROXIES=2400::/28",
-		// Public ranges wider than a proxy fleet (audit A6: 0.0.0.0/12 was
+		// Public ranges wider than a proxy fleet (0.0.0.0/12 was once
 		// accepted, so rotating X-Forwarded-For defeated every limit).
 		"NULLBIN_TRUSTED_PROXIES=0.0.0.0/12",
 		"NULLBIN_TRUSTED_PROXIES=104.16.0.0/13",
@@ -232,7 +232,7 @@ func TestConfigRooms(t *testing.T) {
 	}
 }
 
-// A data directory that can only be a mistake is refused (audit A16).
+// A data directory that can only be a mistake is refused.
 func TestDataDirRefusesRootAndClimbing(t *testing.T) {
 	for _, v := range []string{"/", "//", "data/../..", "../data", "/srv/nullbin/../../etc"} {
 		if _, err := loadConfig([]string{"NULLBIN_DATA_DIR=" + v}); err == nil || !strings.Contains(err.Error(), "NULLBIN_DATA_DIR") {

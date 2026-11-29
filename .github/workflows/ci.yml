@@ -348,11 +348,11 @@ jobs:
         run: |
           docker compose stop nullbin
           status=$(curl -sk -o /dev/null -w '%{http_code}' -X POST \
-            -H 'Nullbin-Upload-Token: audit-upload-sentinel' \
-            -H 'Nullbin-Delete-Token: audit-delete-sentinel' \
-            -H 'Nullbin-Burn-Token: audit-burn-sentinel' \
-            -H 'Nullbin-Comment-Token: audit-comment-sentinel' \
-            -H 'User-Agent: audit-agent-sentinel' \
+            -H 'Nullbin-Upload-Token: logcheck-upload-sentinel' \
+            -H 'Nullbin-Delete-Token: logcheck-delete-sentinel' \
+            -H 'Nullbin-Burn-Token: logcheck-burn-sentinel' \
+            -H 'Nullbin-Comment-Token: logcheck-comment-sentinel' \
+            -H 'User-Agent: logcheck-agent-sentinel' \
             'https://localhost/api/v1/pastes/0123456789abcdef0123456789abcdef/read')
           test "$status" = 502
           # Failed TLS handshakes (a wrong server name, plain HTTP on 443) carry
@@ -364,8 +364,8 @@ jobs:
           import json
           from pathlib import Path
           raw = Path('caddy-errors.log').read_text()
-          for marker in ('audit-upload-sentinel', 'audit-delete-sentinel', 'audit-burn-sentinel',
-                         'audit-comment-sentinel', 'audit-agent-sentinel', '0123456789abcdef0123456789abcdef'):
+          for marker in ('logcheck-upload-sentinel', 'logcheck-delete-sentinel', 'logcheck-burn-sentinel',
+                         'logcheck-comment-sentinel', 'logcheck-agent-sentinel', '0123456789abcdef0123456789abcdef'):
               assert marker not in raw, 'request data leaked into proxy logs'
           for marker in ('handshake error from', '"remote"', '"remote_ip"', '"client_ip"', 'RemoteAddr'):
               assert marker not in raw, 'a client address leaked into proxy logs: ' + marker

@@ -1374,7 +1374,7 @@ test('the creator closes a place two people proved they had the link for, and no
 });
 
 test('a second valid join that came before the admit was read back still closes the place', () => {
-  // Audit A12: the creator admits one joiner, and another valid join for the
+  // The creator admits one joiner, and another valid join for the
   // same place arrives before that admit comes back. It used to wait
   // unexamined, and the creator was never told the link had leaked.
   const a = person(0);
@@ -1400,7 +1400,7 @@ test('a second valid join that came before the admit was read back still closes 
 });
 
 test('names made only of symbols still show their codes when they look alike', () => {
-  // Audit A8: two members named "😀" had no skeleton to compare.
+  // Two members named "😀" had no skeleton to compare.
   assert.ok(resembles('😀', '😀'));
   assert.ok(resembles('👍', '👍🏽'), 'a skin tone added');
   assert.ok(resembles('★★', '★'), 'something added');

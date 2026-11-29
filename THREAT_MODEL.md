@@ -217,7 +217,7 @@ Non-goals: anonymity of senders and recipients toward the operator or network (u
 - libsodium's primitives are secure.
 
 
-### Audit follow-up (2026-11-17)
+## 8. Further hardening
 
 The combined binary verifies a manifest against frontend inputs embedded by Go,
 including source, lockfile and configuration bytes, and checks the output hashes
@@ -238,6 +238,3 @@ never follows top-level links or junctions; unreadable directories consume a
 conservative full-budget charge, and statistics identify incomplete totals.
 Cleanup is restricted to Nullbin-labelled images and does not prune shared caches.
 Cloudflare configurations parse trusted proxy chains strictly.
-
-The item-by-item disposition of the external report is in
-[AUDIT_FOLLOW_UP.md](AUDIT_FOLLOW_UP.md).

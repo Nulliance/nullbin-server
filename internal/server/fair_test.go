@@ -7,8 +7,8 @@ import (
 )
 
 // A network pulling as fast as it can no longer takes the whole download
-// budget: one that has to wait gets an equal share from the next window on
-// (audit A3). The networks of one IPv6 /48 count as one (A4).
+// budget: one that has to wait gets an equal share from the next window
+// on. The networks of one IPv6 /48 count as one.
 func TestFairBudgetSharesBetweenNetworks(t *testing.T) {
 	const chunk = bandwidthChunk
 	f := newFairBudget(64 * chunk / fairWindow.Seconds()) // 64 chunks a window

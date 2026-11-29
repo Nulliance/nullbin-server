@@ -11,7 +11,7 @@ import (
 // install", run from a fresh clone of main: it checks that the tag is on
 // main, published and signed by the Release workflow before anything from
 // the tag runs as root. Checking out "refs/tags/$VERSION" straight from the
-// GitHub API's answer trusted any tag anyone could push (audit A1). CI runs
+// GitHub API's answer trusted any tag anyone could push. CI runs
 // the command itself (the deploy job); this checks what the guides and
 // cloud-init tell people to run.
 func TestInstallsCheckTheReleaseFirst(t *testing.T) {

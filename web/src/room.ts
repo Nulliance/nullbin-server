@@ -31,7 +31,7 @@ import {
 } from './api.ts';
 import { cleanName } from './comments.ts';
 import { announce, bindCopy, bindReveal, busy, copyText, el, formatBytes, formatCountdown, nextFrame, reveal, show, showProblem, showSection, swap, toast } from './dom.ts';
-import { generatePassword, MIN_PASSWORD_LENGTH } from './create.ts';
+import { generatePassword, passwordTooShort } from './create.ts';
 import { encodeInviteFragment, parseInviteFragment } from './link.ts';
 import { PasteError } from './format.ts';
 import { qrSvg } from './share.ts';
@@ -414,7 +414,7 @@ export function initRoomCreate(start: 'paste' | 'chat'): (service: 'paste' | 'ch
       return;
     }
     password = pwSwitch.checked ? pw.value : '';
-    if (pwSwitch.checked && password.length < MIN_PASSWORD_LENGTH) {
+    if (pwSwitch.checked && passwordTooShort(password)) {
       pw.classList.add('is-invalid');
       pw.setAttribute('aria-invalid', 'true');
       pw.focus();

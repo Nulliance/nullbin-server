@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 import { loadSodium } from '../src/sodium.ts';
 import { MAX_RECIPIENTS, burnAccessToken, deriveKey, discussionKeys, openPaste, preparePaste, recipientAccessToken, type PasteInput } from '../src/crypto.ts';
-import { generatePassword, GENERATED_PASSWORD_LENGTH } from '../src/create.ts';
+import { generatePassword, GENERATED_PASSWORD_LENGTH, passwordTooShort } from '../src/create.ts';
 import {
   ABYTES,
   ByteReader,
@@ -448,6 +448,15 @@ test('generated passwords are long, from the readable alphabet, and unbiased', (
   assert.equal(p, 'A'.repeat(GENERATED_PASSWORD_LENGTH));
   assert.equal(generatePassword((b) => b.fill(223)).length, GENERATED_PASSWORD_LENGTH);
   assert.equal(generatePassword((b) => b.fill(223))[0], alphabet[223 % 56]);
+});
+
+test('the minimum password length counts characters like nullbin-cli, not UTF-16 units', () => {
+  assert.equal(passwordTooShort('1234567'), true);
+  assert.equal(passwordTooShort('12345678'), false);
+  // Four emoji are eight UTF-16 units but four code points: too short, as in the CLI.
+  assert.equal(passwordTooShort('\u{1F511}'.repeat(4)), true);
+  assert.equal(passwordTooShort('\u{1F511}'.repeat(8)), false);
+  assert.equal(passwordTooShort('pässwörd'), false);
 });
 
 test('a discussion works without a password, with keys from the link key alone', async () => {

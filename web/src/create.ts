@@ -34,6 +34,15 @@ import { initShareActions } from './share.ts';
 /** Shortest password accepted. The link key does the heavy lifting; this keeps the second factor meaningful. */
 export const MIN_PASSWORD_LENGTH = 8;
 
+/**
+ * Whether a chosen password is under MIN_PASSWORD_LENGTH characters. Counts
+ * Unicode code points, not UTF-16 units, so it agrees with nullbin-cli
+ * (utf8.RuneCount): "🔑🔑🔑🔑" is four characters here, not eight.
+ */
+export function passwordTooShort(pw: string): boolean {
+  return [...pw].length < MIN_PASSWORD_LENGTH;
+}
+
 /** Characters of generated passwords: letters and digits, without ones that look alike (I l 1, O o 0). */
 const GENERATOR_CHARACTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
 export const GENERATED_PASSWORD_LENGTH = 20;
@@ -274,7 +283,7 @@ export function initCreate(draft?: { text: string; file: File | null }): void {
       return;
     }
     const pw = pwSwitch.checked ? password.value : '';
-    if (pwSwitch.checked && pw.length < MIN_PASSWORD_LENGTH) {
+    if (pwSwitch.checked && passwordTooShort(pw)) {
       password.classList.add('is-invalid');
       password.setAttribute('aria-invalid', 'true');
       password.focus();

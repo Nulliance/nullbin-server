@@ -5,15 +5,16 @@
 
 import { el } from './dom.ts';
 
-export type Service = 'paste' | 'chat';
+export type Service = 'paste' | 'chat' | 'agent';
 
 /** The address that starts each service. */
-const HOME: Record<Service, string> = { paste: '/', chat: '/chat' };
+const HOME: Record<Service, string> = { paste: '/', chat: '/chat', agent: '/agent' };
 
 /** Which service a path belongs to, if any. */
 export function serviceOf(path: string): Service | null {
   if (path === '/' || /^\/[pd]\//.test(path)) return 'paste';
   if (path === '/chat' || path.startsWith('/r/')) return 'chat';
+  if (path === '/agent') return 'agent';
   return null;
 }
 
@@ -31,9 +32,10 @@ function mark(current: Service | null, path: string): void {
 
 /**
  * Sets up the menus. `switchTo`, given on the home page, shows a service's
- * form without loading a page.
+ * form without loading a page. Only Paste and Null Chat switch in place; the
+ * agent page always loads as its own page.
  */
-export function initNav(switchTo?: (service: Service) => void): void {
+export function initNav(switchTo?: (service: 'paste' | 'chat') => void): void {
   const path = window.location.pathname;
   mark(serviceOf(path), path);
 
@@ -56,7 +58,7 @@ export function initNav(switchTo?: (service: Service) => void): void {
       const service = a.dataset['nav'] as Service;
       if (menu.open) menu.close();
       // On the home page, switch in place; elsewhere, follow the link.
-      if (!switchTo || el('create').hidden || serviceOf(window.location.pathname) === null || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return;
+      if (service === 'agent' || !switchTo || el('create').hidden || serviceOf(window.location.pathname) === null || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return;
       if (window.location.pathname !== '/' && window.location.pathname !== '/chat') return;
       ev.preventDefault();
       if (window.location.pathname !== HOME[service]) history.pushState(null, '', HOME[service]);
@@ -67,7 +69,7 @@ export function initNav(switchTo?: (service: Service) => void): void {
   if (switchTo) {
     window.addEventListener('popstate', () => {
       const service = serviceOf(window.location.pathname);
-      if (!service || (window.location.pathname !== '/' && window.location.pathname !== '/chat')) return;
+      if (!service || service === 'agent' || (window.location.pathname !== '/' && window.location.pathname !== '/chat')) return;
       if (el('create').hidden) {
         window.location.reload();
         return;

@@ -84,7 +84,7 @@ before(async () => {
     }
     frontend = createServer((req, res) => {
       const pathname = new URL(req.url ?? '/', origin).pathname;
-      const name = pathname === '/' || pathname === '/chat' || /^\/(p|d|r)\/[0-9a-f]{32}$/.test(pathname) ? '/index.html' : pathname;
+      const name = pathname === '/' || pathname === '/chat' || pathname === '/agent' || /^\/(p|d|r)\/[0-9a-f]{32}$/.test(pathname) ? '/index.html' : pathname;
       const file = files.get(name);
       for (const [k, v] of Object.entries(frontendHeaders(apiOrigin))) res.setHeader(k, v);
       res.setHeader('Cache-Control', name.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-store');
@@ -354,6 +354,29 @@ test('every page loads under the CSP with no external requests', async () => {
       await h.context.close();
     }
   }
+});
+
+test('Use with Agent: the navbar opens a prompt for this instance, its API named when hosted apart', async () => {
+  const h = await open();
+  await goto(h, `${origin}/`);
+  await h.page.click('.nb-nav [data-nav="agent"]');
+  await h.page.waitForURL(`${origin}/agent`);
+  await h.page.waitForSelector('#agent', { state: 'visible' });
+  assert.equal(await h.page.isVisible('#create'), false);
+  assert.equal(await h.page.getAttribute('.nb-nav [data-nav="agent"]', 'aria-current'), 'page');
+  const prompt = (await h.page.textContent('#agent-prompt')) ?? '';
+  assert.ok(prompt.includes('https://github.com/Nulliance/nullbin-cli'), 'the prompt points at the CLI README');
+  if (split) {
+    assert.ok(prompt.includes(`Website (where share links open): ${origin}`));
+    assert.ok(prompt.includes(`API server: ${apiOrigin}`));
+  } else {
+    assert.ok(prompt.includes(`instance this prompt was copied from: ${origin}`));
+    assert.ok(!prompt.includes('API server'));
+  }
+  // The page only shows text: it calls no API.
+  assert.deepEqual(h.apiCalls, []);
+  await h.check();
+  await h.context.close();
 });
 
 test('the footer Version link reaches the API and reports its version', async () => {

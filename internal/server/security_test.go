@@ -165,7 +165,7 @@ func TestStaticAssetsShareBandwidthAndConcurrencyLimits(t *testing.T) {
 				e.srv.globalBytes = newFairBudget(bandwidthChunk / fairWindow.Seconds())
 				e.srv.globalBytes.take(netip.MustParseAddr("198.51.100.9"), time.Now().Add(time.Minute), bandwidthChunk)
 			}
-			for _, path := range []string{"/", "/p/0123456789abcdef0123456789abcdef", "/d/0123456789abcdef0123456789abcdef", "/assets/app.js", "/assets/app.css"} {
+			for _, path := range []string{"/", "/agent", "/p/0123456789abcdef0123456789abcdef", "/d/0123456789abcdef0123456789abcdef", "/assets/app.js", "/assets/app.css"} {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
 				r := httptest.NewRequest("GET", path, nil).WithContext(ctx)
 				r.RemoteAddr = "192.0.2.1:1234"

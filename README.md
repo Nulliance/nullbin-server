@@ -1297,7 +1297,7 @@ break the security policy. Cloudflare's guides:
 
 Serve the output folder from the site root, over HTTPS, and:
 
-- serve `index.html` for `/chat`, `/p/<id>`, `/d/<id>` and `/r/<id>`, without
+- serve `index.html` for `/chat`, `/agent`, `/p/<id>`, `/d/<id>` and `/r/<id>`, without
   changing the URL;
 - send the headers in `_headers`, including the Content-Security-Policy.
   Without the framing and isolation headers the site refuses to open or

@@ -57,6 +57,7 @@
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l10.5-10.5-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13.5a4.5 4.5 0 0 0 6.4.5l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10.5a4.5 4.5 0 0 0-6.4-.5l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m5 7 5 5-5 5M12 17h7"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="m12 5-7 7 7 7M5 12h15"/></symbol>
   <symbol id="i-qr" viewBox="0 0 24 24"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h3v3h3v3h-6zM12 3v9H3M12 15v6M15 12h6M21 12v3"/></symbol>
@@ -72,6 +73,7 @@
     <nav class="nb-nav" aria-label="Services">
       <a class="nb-nav-link" data-nav="paste" href="/"><svg class="nb-i" aria-hidden="true"><use href="#i-new"/></svg><span>Paste</span></a>
       <a class="nb-nav-link" data-nav="chat" href="/chat"><svg class="nb-i" aria-hidden="true"><use href="#i-chat"/></svg><span>Null Chat</span></a>
+      <a class="nb-nav-link" data-nav="agent" href="/agent"><svg class="nb-i" aria-hidden="true"><use href="#i-terminal"/></svg><span>Use with Agent</span></a>
     </nav>
     <div class="nb-top-end">
       <button id="theme-toggle" type="button" class="nb-bare-btn" aria-pressed="false" aria-label="Dark theme"><svg class="nb-i" aria-hidden="true"><use id="theme-icon" href="#i-moon"/></svg></button>
@@ -91,6 +93,7 @@
   <nav class="nb-shell nb-overlay-links" aria-label="Services">
     <a class="nb-nav-link" data-nav="paste" href="/"><svg class="nb-i" aria-hidden="true"><use href="#i-new"/></svg><span><strong>Paste</strong><small>Share text and files, encrypted in your browser</small></span></a>
     <a class="nb-nav-link" data-nav="chat" href="/chat"><svg class="nb-i" aria-hidden="true"><use href="#i-chat"/></svg><span><strong>Null Chat</strong><small>A private group chat that deletes itself</small></span></a>
+    <a class="nb-nav-link" data-nav="agent" href="/agent"><svg class="nb-i" aria-hidden="true"><use href="#i-terminal"/></svg><span><strong>Use with Agent</strong><small>Let an AI agent send and read pastes for you</small></span></a>
   </nav>
 </dialog>
 
@@ -546,6 +549,18 @@
       <h2 class="nb-gate-title" tabindex="-1">Paste deleted</h2>
       <p class="nb-gate-text">It’s gone from the server. Anyone who opens the link now sees that it doesn’t exist.</p>
       <a href="/" class="btn nb-btn-secondary">New paste</a>
+    </div>
+  </section>
+
+  <!-- Use with Agent: a prompt that has an AI agent install nullbin-cli by
+       following that project's own README, so the steps never go stale here. -->
+  <section id="agent" class="nb-agent" aria-labelledby="agent-title" hidden>
+    <div class="nb-card nb-room-intro">
+      <h1 id="agent-title" class="nb-room-title" tabindex="-1">Use Nullbin with an AI agent</h1>
+      <p class="nb-room-lede">Copy this prompt into your coding agent. It points the agent at the nullbin-cli README (<code>github.com/Nulliance/nullbin-cli</code>) for install steps and sets it up for this Nullbin instance, the one you’re on now.</p>
+      <pre id="agent-prompt" class="nb-agent-prompt" tabindex="0" aria-label="Prompt for your agent"></pre>
+      <button id="agent-copy" type="button" class="btn nb-btn-primary nb-copy-btn"><svg class="nb-i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy prompt</span></button>
+      <p class="nb-meta nb-agent-note">Encryption happens on your machine, in the CLI, just as it does in your browser here. Anyone or anything that sees a full link can read the paste, your agent included.</p>
     </div>
   </section>
 

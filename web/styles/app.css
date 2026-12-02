@@ -332,6 +332,9 @@ input.form-control, select.form-select { height: var(--nb-control-height); }
 .nb-room-title { margin: 0 0 6px; color: var(--nb-ink); font-size: 22px; font-weight: 600; letter-spacing: -.015em; line-height: 1.25; }
 .nb-room-lede { max-width: 52ch; margin: 0; color: var(--nb-muted); font-size: 14.5px; line-height: 1.5; }
 .nb-room-intro > .nb-note { margin: 16px 0 0; }
+.nb-agent { max-width: 760px; margin: 0 auto; }
+.nb-agent-prompt { margin: 18px 0 14px; padding: 14px 16px; border: 1px solid var(--nb-line); border-radius: var(--nb-radius-card); background: var(--nb-raised); color: var(--nb-ink); font-family: var(--bs-font-monospace); font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.nb-agent-note { margin: 14px 0 0; }
 .nb-room-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 22px 0 0; }
 .nb-field .form-label { display: block; }
 .nb-room-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin: 26px 0 0; padding: 22px 0 0; border-top: 1px solid var(--nb-line); list-style: none; color: var(--nb-muted); font-size: 13px; line-height: 1.45; }

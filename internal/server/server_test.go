@@ -226,6 +226,8 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 			status       int
 		}{
 			{"GET", "/", "", nil, 200},
+			{"GET", "/agent", "", nil, 200},
+			{"GET", "/agent/x", "", nil, 404},
 			{"GET", "/p/" + id, "", nil, 200},
 			{"GET", "/d/" + id, "", nil, 200},
 			{"GET", "/p/not-an-id", "", nil, 404},

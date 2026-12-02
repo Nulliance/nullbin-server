@@ -7,3 +7,8 @@ const apiOrigin = typeof __NULLBIN_API_ORIGIN__ === 'undefined' ? '' : __NULLBIN
 export function apiURL(path: string): string {
   return apiOrigin + path;
 }
+
+/** The API's own origin when it is hosted apart from the site; '' when they share one. */
+export function separateAPIOrigin(): string {
+  return apiOrigin;
+}

@@ -8,7 +8,7 @@ import (
 
 func TestAPIOnlyDoesNotServeFrontend(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.APIOnly = true; c.Assets = nil })
-	for _, path := range []string{"/", "/p/0123456789abcdef0123456789abcdef", "/d/0123456789abcdef0123456789abcdef", "/assets/app.js", "/assets/app.css"} {
+	for _, path := range []string{"/", "/agent", "/p/0123456789abcdef0123456789abcdef", "/d/0123456789abcdef0123456789abcdef", "/assets/app.js", "/assets/app.css"} {
 		resp, _ := e.do(t, "GET", path, nil, nil)
 		if resp.StatusCode != 404 {
 			t.Fatalf("%s: %d", path, resp.StatusCode)

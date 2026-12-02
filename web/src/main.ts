@@ -1,6 +1,7 @@
 // Entry point. Reads the URL fragment once, removes it from the address bar
 // right away, and shows the page that matches the path.
 
+import { initAgent } from './agent.ts';
 import { initCreate } from './create.ts';
 import { el, show, showProblem } from './dom.ts';
 import { initDelete } from './remove.ts';
@@ -54,6 +55,8 @@ if (misconfigured) {
 } else if (home) {
   initCreate();
   initNav(initRoomCreate(path === '/chat' ? 'chat' : 'paste'));
+} else if (path === '/agent') {
+  initAgent();
 } else if (room?.[1]) {
   initRoom(room[1], fragment).catch(() => showProblem('This Null Chat can’t be opened', 'Something went wrong while opening it. Try the link again.'));
 } else if (view?.[1]) {

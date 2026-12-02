@@ -56,6 +56,9 @@ func TestConfigValid(t *testing.T) {
 func TestConfigRejectsBadValues(t *testing.T) {
 	bad := []string{
 		"NULLBIN_LISTEN_ADDR=8080",
+		"NULLBIN_MOTD= leading space",
+		"NULLBIN_MOTD=two\nlines",
+		"NULLBIN_MOTD=hidden\u202etext",
 		"NULLBIN_LISTEN_ADDR=:0",
 		"NULLBIN_LISTEN_ADDR=:65536",
 		"NULLBIN_LISTEN_ADDR=:http",
@@ -243,5 +246,15 @@ func TestDataDirRefusesRootAndClimbing(t *testing.T) {
 		if _, err := loadConfig([]string{"NULLBIN_DATA_DIR=" + v}); err != nil {
 			t.Errorf("NULLBIN_DATA_DIR=%q refused: %v", v, err)
 		}
+	}
+}
+
+func TestConfigMOTD(t *testing.T) {
+	cfg, err := loadConfig([]string{"NULLBIN_MOTD=Maintenance on Friday, 10:00 UTC."})
+	if err != nil || cfg.MOTD != "Maintenance on Friday, 10:00 UTC." {
+		t.Fatalf("%v %q", err, cfg.MOTD)
+	}
+	if cfg, err := loadConfig(nil); err != nil || cfg.MOTD != "" {
+		t.Fatalf("default: %v %q", err, cfg.MOTD)
 	}
 }

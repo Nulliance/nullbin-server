@@ -40,6 +40,8 @@ let apiOrigin = '';
 let frontend: Server | null = null;
 let restartAPI: () => Promise<void>;
 const split = process.env['NB_TEST_SPLIT'] === '1';
+// Markup in the message of the day must stay literal text.
+const MOTD = 'Maintenance Friday <img src=x onerror=alert(1)> & <b>bold</b>';
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -68,6 +70,7 @@ before(async () => {
   for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('NULLBIN_')) env[k] = v;
   env['NULLBIN_LISTEN_ADDR'] = `127.0.0.1:${port}`;
   env['NULLBIN_DATA_DIR'] = path.join(tmp, 'data');
+  env['NULLBIN_MOTD'] = MOTD;
   if (split) {
     // The frontend build accepts a plain-HTTP API origin on this computer
     // only when asked (frontend.mjs).
@@ -353,6 +356,27 @@ test('every page loads under the CSP with no external requests', async () => {
       await h.check();
       await h.context.close();
     }
+  }
+});
+
+test('the message of the day shows on every page as plain text, labelled as the operator’s', async () => {
+  for (const page of ['/', '/chat', '/agent', `/p/${'0'.repeat(32)}`]) {
+    const h = await open();
+    const motdRequests: { url: string; headers: Record<string, string> }[] = [];
+    h.context.on('request', (req) => { if (req.url().endsWith('/api/v1/motd')) motdRequests.push({ url: req.url(), headers: req.headers() }); });
+    await goto(h, `${origin}${page}`);
+    await h.page.waitForSelector('#motd', { state: 'visible' });
+    assert.equal(await h.page.textContent('#motd-text'), MOTD, page);
+    assert.match((await h.page.textContent('#motd')) ?? '', /From this site’s operator/);
+    // Nothing in it became an element.
+    assert.equal(await h.page.locator('#motd img, #motd b').count(), 0, page);
+    // Fetched from the API, wherever it is hosted, with no cookie or referrer.
+    assert.equal(motdRequests.length, 1, page);
+    assert.equal(new URL(motdRequests[0]!.url).origin, apiOrigin);
+    assert.ok(!motdRequests[0]!.headers['cookie'], 'no cookie');
+    assert.ok(!motdRequests[0]!.headers['referer'], 'no referrer');
+    await h.check(page.startsWith('/p/') ? /status of 404/ : undefined);
+    await h.context.close();
   }
 });
 

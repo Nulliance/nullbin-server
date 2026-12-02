@@ -26,6 +26,7 @@ type config struct {
 	APIOnly        bool
 	FrontendOrigin string
 	Rooms          bool // Null Chats (in memory only)
+	MOTD           string
 }
 
 const (
@@ -46,6 +47,7 @@ var knownVars = map[string]bool{
 	"NULLBIN_API_ONLY":        true,
 	"NULLBIN_FRONTEND_ORIGIN": true,
 	"NULLBIN_ROOMS":           true,
+	"NULLBIN_MOTD":            true,
 }
 
 // loadConfig reads and validates the environment. Any bad value, and any
@@ -98,6 +100,12 @@ func loadConfig(environ []string) (config, error) {
 			errs = append(errs, fmt.Errorf("NULLBIN_FRONTEND_ORIGIN: %w", err))
 		}
 		cfg.FrontendOrigin = v
+	}
+	if v := env["NULLBIN_MOTD"]; v != "" {
+		if err := server.ValidateMOTD(v); err != nil {
+			errs = append(errs, fmt.Errorf("NULLBIN_MOTD: %w", err))
+		}
+		cfg.MOTD = v
 	}
 	if v, ok := env["NULLBIN_LISTEN_ADDR"]; ok {
 		if err := validateListenAddr(v); err != nil {

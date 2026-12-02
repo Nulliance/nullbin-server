@@ -635,3 +635,17 @@ export async function destroyRoom(id: string, memberToken: string): Promise<void
   });
   if (resp.status !== 204) throw await errorFrom(resp, ROOM_JSON_BYTES);
 }
+
+/** Bound for the message-of-the-day reply: 500 characters, JSON-escaped. */
+const MOTD_JSON_BYTES = 8 * 1024;
+const MOTD_MS = 10_000;
+
+/** The server's message-of-the-day reply, read within a small bound. */
+export async function fetchMOTD(): Promise<unknown> {
+  const resp = await fetch(apiURL('/api/v1/motd'), { ...base, signal: AbortSignal.timeout(MOTD_MS), method: 'GET' });
+  if (!resp.ok || resp.headers.get('Content-Type') !== 'application/json') {
+    await resp.body?.cancel().catch(() => {});
+    throw new Error('no message of the day');
+  }
+  return boundedJSON(resp, MOTD_JSON_BYTES, MOTD_MS);
+}

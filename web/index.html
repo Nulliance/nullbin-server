@@ -82,6 +82,12 @@
   </div>
 </header>
 
+<!-- The operator's message of the day (NULLBIN_MOTD): plain text from the
+     server, set with textContent only. -->
+<aside id="motd" class="nb-shell nb-motd" aria-label="Message from this site’s operator" hidden>
+  <div class="nb-note nb-motd-note"><svg class="nb-i" aria-hidden="true"><use href="#i-bell"/></svg><p><span class="nb-motd-from">From this site’s operator:</span> <span id="motd-text"></span></p></div>
+</aside>
+
 <!-- Phones: the services in a full-page menu. -->
 <dialog id="nav-overlay" class="nb-nav-overlay" aria-label="Menu">
   <div class="nb-shell nb-top-row">

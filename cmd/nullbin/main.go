@@ -250,6 +250,7 @@ func run() int {
 		Logger:         logger,
 		APIOnly:        cfg.APIOnly,
 		FrontendOrigin: cfg.FrontendOrigin,
+		MOTD:           cfg.MOTD,
 	})
 	httpSrv := srv.HTTPServer(cfg.ListenAddr)
 

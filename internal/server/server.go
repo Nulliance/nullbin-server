@@ -110,6 +110,9 @@ type Config struct {
 	Logger         *log.Logger
 	APIOnly        bool
 	FrontendOrigin string
+	// MOTD is the operator's message of the day, shown on every page as
+	// plain text; "" for none. It must pass ValidateMOTD.
+	MOTD string
 }
 
 // Server serves the UI and the API.
@@ -184,7 +187,7 @@ func New(cfg Config) *Server {
 	// to show from the path.
 	if !cfg.APIOnly {
 		mux.Handle("GET /{$}", s.route(0, s.pages, s.page))
-		mux.Handle("GET /chat", s.route(0, s.pages, s.page)) // a new Null Chat
+		mux.Handle("GET /chat", s.route(0, s.pages, s.page))  // a new Null Chat
 		mux.Handle("GET /agent", s.route(0, s.pages, s.page)) // setting up an AI agent
 		mux.Handle("GET /p/{id}", s.route(0, s.pages, s.pageWithID))
 		mux.Handle("GET /d/{id}", s.route(0, s.pages, s.pageWithID))
@@ -205,6 +208,7 @@ func New(cfg Config) *Server {
 	mux.Handle("POST /api/v1/pastes/{id}/comments", s.route(storage.MaxCommentBytes, s.comments, s.handleAddComment))
 	mux.Handle("GET /api/v1/pastes/{id}/comments", s.route(0, s.downloads, s.handleComments))
 	mux.Handle("GET /api/v1/version", s.route(0, s.pages, s.handleVersion))
+	mux.Handle("GET /api/v1/motd", s.route(0, s.pages, s.handleMOTD))
 	s.registerRooms(mux)
 
 	var h http.Handler = mux
@@ -216,6 +220,9 @@ func New(cfg Config) *Server {
 		if err := crossOrigin.AddTrustedOrigin(cfg.FrontendOrigin); err != nil {
 			panic("invalid trusted frontend origin")
 		}
+	}
+	if err := ValidateMOTD(cfg.MOTD); err != nil {
+		panic("invalid message of the day")
 	}
 	h = cors(cfg.FrontendOrigin, crossOrigin.Handler(h))
 	h = limitBody(maxChunkBody, h) // outer bound for every body; routes narrow it

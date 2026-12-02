@@ -505,6 +505,7 @@ change with `sudo ./nullbin start`.
 | `DOMAIN` (A) or `API_DOMAIN` (B) | set by `setup` | The server's domain name. |
 | `FRONTEND_ORIGIN` (B only) | set by `setup-api` | The website's exact address. |
 | `ROOMS` | `true` | `false` turns Null Chats off. |
+| `MOTD` | not set (none) | A message of the day shown at the top of every page, such as `MOTD=Maintenance on Friday 10:00 UTC.` One line of at most 500 characters: letters, digits, spaces and `. , : ; ! ? ( ) / @ % & + = _ -` only. See [Message of the day](#message-of-the-day). |
 | `CLOUDFLARE` | not set (off) | `true` when Cloudflare's proxy is in front, `self-signed` to also never use Let's Encrypt. Change it with `sudo ./nullbin cloudflare on`, `self-signed` or `off`, not by hand. See [Behind Cloudflare](#behind-cloudflare). |
 
 Write each setting on its own line as `NAME=value`, with no quotes or
@@ -512,6 +513,17 @@ spaces. `./nullbin` refuses to start with anything else (other forms that
 Docker Compose would accept, unknown names, a name set twice, or Windows line
 endings), because the domain names end up in the HTTPS proxy's
 configuration.
+
+### Message of the day
+
+Set `MOTD` in the settings file to show a short notice at the top of every
+page (except inside an open Null Chat, which fills the screen), such as
+planned maintenance, then run `sudo ./nullbin start`. Remove
+the line to take it down. It is labelled as coming from the site's
+operator and shown as plain text only: it cannot hold links, formatting or
+line breaks. Each page load fetches it from the API
+(`GET /api/v1/motd`); that request carries no paste ID, key, cookie or
+referrer.
 
 If you change the **API's address** in Option B, also rebuild and upload
 the website with the new address. If you change the **website's address**,
@@ -865,6 +877,7 @@ startup.
 | `NULLBIN_MAX_SIZE` | `100MiB` | Largest paste, `64KiB` to `2GiB`. |
 | `NULLBIN_BEHIND_HTTPS` | `false` | `true` sends `Strict-Transport-Security: max-age=31536000`. |
 | `NULLBIN_TRUSTED_PROXIES` | empty | IPs or CIDR ranges of your own proxies, whose `X-Forwarded-For` header is trusted. Public ranges wider than /24 (IPv4) or /48 (IPv6) are refused, since anyone who can send from inside one could choose the address every limit counts against; private, shared and loopback ranges may be wider (such as 10.0.0.0/8 or fc00::/7). Put a CDN such as Cloudflare in front of a proxy you run (as the shipped Caddy does), never in this list. |
+| `NULLBIN_MOTD` | empty | Message of the day, shown at the top of every page as plain text (never HTML, so markup and links stay literal). One line of at most 500 characters with no leading or trailing spaces; control, format and invisible characters (line breaks, direction overrides, zero-width characters) are refused, and the server will not start with one. |
 | `NULLBIN_ROOMS` | `true` | Null Chats. `false` removes their API: a separately hosted website's room page then says rooms are off, and the all-in-one server answers room links with 404. They are kept in memory only: at most 1,000 rooms and 128 MiB in total; 4 MiB of messages per room; and per client network (IPv4 address or IPv6 /64) at most 10 live rooms holding 4 MiB of messages together, four times that per IPv6 /48. |
 
 The `nullbin` program also has `nullbin healthcheck` (used by the container
@@ -1005,6 +1018,10 @@ one encrypted comment of 41 bytes to 32 KiB. Returns `201` with
 **`GET /api/v1/pastes/{id}/comments`** (with `Nullbin-Comment-Token`)
 returns `{"comments": ["<base64>", ...]}` in arrival order, streamed;
 clients must require a complete JSON document.
+
+**`GET /api/v1/motd`** returns `{"motd":"..."}`, the operator's message of
+the day (`""` for none). The website checks it again (length, characters)
+and shows it with `textContent`; a failed or malformed reply shows nothing.
 
 **`GET /api/v1/version`** returns `{"version":"v1.2.3","mode":"api"}` from the
 API. The local all-in-one server also returns its website files' hashes. A

@@ -4,6 +4,7 @@
 import { initAgent } from './agent.ts';
 import { initCreate } from './create.ts';
 import { el, show, showProblem } from './dom.ts';
+import { initMOTD } from './motd.ts';
 import { initDelete } from './remove.ts';
 import { initNav } from './nav.ts';
 import { initRoom, initRoomCreate } from './room.ts';
@@ -49,6 +50,9 @@ if (room) document.body.classList.add('nb-room-mode');
 const home = !misconfigured && (path === '/' || path === '/chat');
 // Every page has the menu; on the home page it also switches forms in place.
 if (!home) initNav();
+
+// The operator's message, on every page of a correctly set-up site.
+if (!misconfigured) void initMOTD();
 
 if (misconfigured) {
   showProblem('This copy of Nullbin is set up wrongly', 'The website is missing security headers it needs, or is shown inside another page, so it will not open or create anything. If you run this site, serve it with the headers from its build (see the README).');

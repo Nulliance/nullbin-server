@@ -46,6 +46,8 @@ services:
       NULLBIN_MAX_PENDING: ${MAX_PENDING:-1024}
       NULLBIN_MAX_PASTES: ${MAX_PASTES:-100000}
       NULLBIN_ROOMS: ${ROOMS:-true}
+      # Only this container receives it; never the proxy's configuration.
+      NULLBIN_MOTD: ${MOTD:-}
       GOMEMLIMIT: "384MiB"
     volumes:
       - nullbin-data:/data

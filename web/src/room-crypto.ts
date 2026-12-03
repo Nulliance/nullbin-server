@@ -109,7 +109,8 @@ const BINDING_BYTES = 16;
 export const BOX_PUBLIC_BYTES = 1216;
 /** An X-Wing secret key: a 32-byte seed. */
 export const BOX_SECRET_BYTES = 32;
-const KEM_CT_BYTES = 1120;
+/** An X-Wing ciphertext. */
+export const KEM_CT_BYTES = 1120;
 const SEAL_OVERHEAD = KEM_CT_BYTES + TAG_BYTES;
 const SEALED_KEY_BYTES = SEAL_OVERHEAD + 32 + BINDING_BYTES; // kemSeal of a chain key and its binding
 const ID = /^[0-9a-f]{32}$/;

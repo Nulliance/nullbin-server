@@ -570,6 +570,14 @@ receipts are each member's own word, and a member's tab sends them alone
 at most every 10 minutes (and not past 800 records); lookalike names are folded from a
 short list, so comparing safety codes is the real check.
 
+Signatures are not post-quantum. Records are signed with Ed25519, which a
+quantum computer could forge. A forgery only works against a live room
+(rooms last at most a week), so unlike encryption (G7) it cannot be done
+later against recorded rooms. Moving to a post-quantum signature
+(ML-DSA, alongside Ed25519) is deferred until such quantum computers are
+near: libsodium has none yet, and ML-DSA-65 signatures (about 3.3 KB, two
+per message) would make each message about four times larger.
+
 ## 12. Constants
 
 | Constant | Value |

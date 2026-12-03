@@ -1129,8 +1129,10 @@ shared secret, the recipient's key and the KEM ciphertext. A seal stays
 secret unless both ML-KEM and X25519 are broken, so someone who records a
 room today (with an invite link) cannot read it later with a quantum
 computer. Everything else is symmetric with 256-bit keys, as pastes are.
-Signatures remain Ed25519: forging one takes a quantum computer while the
-room is live, and a recorded room's signatures do not help to read it. The
+Known limit: signatures are not post-quantum. They remain Ed25519: forging
+one takes a quantum computer while the room is live, and a recorded room's
+signatures do not help to read it. A post-quantum signature (ML-DSA) is
+deferred until such computers are near (ROOM_PROTOCOL.md section 11). The
 cost is size: a receiving key is 1,216 bytes and each sealed key 1,184, so a
 key delivery to 19 members is about 31 KiB, and records may be up to 32 KiB.
 See [ROOM_PROTOCOL.md](ROOM_PROTOCOL.md) (section 3).

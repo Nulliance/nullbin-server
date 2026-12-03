@@ -384,7 +384,7 @@ export async function fetchComments(id: string, commentToken: string): Promise<U
 // Room response budgets mirror internal/rooms. The separately hosted API
 // is not trusted to enforce its own response limits.
 const ROOM_RECORDS = 1000;
-const ROOM_RECORD_BYTES = 16 * 1024;
+const ROOM_RECORD_BYTES = 32 * 1024;
 const ROOM_READ_BYTES = 64 * 1024;
 const ROOM_JSON_BYTES = JSON_BYTES;
 
@@ -567,7 +567,7 @@ export async function fetchRecords(id: string, memberToken: string, after: numbe
     const r = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>;
     const from = r['from'];
     const data = r['data'];
-    if (!validSlot(from, 0) || typeof data !== 'string' || data.length > 22 * 1024) throw new Error('The server sent an invalid response.');
+    if (!validSlot(from, 0) || typeof data !== 'string' || data.length > Math.ceil(ROOM_RECORD_BYTES / 3) * 4) throw new Error('The server sent an invalid response.');
     let bytes: Uint8Array;
     try {
       bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));

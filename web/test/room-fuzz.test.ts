@@ -43,6 +43,7 @@ import {
   type Chain,
   type ControlRecord,
   type MessageRecord,
+  newBoxKeyPair,
 } from '../src/room-crypto.ts';
 import { RoomState } from '../src/room-state.ts';
 
@@ -84,8 +85,8 @@ function scenario(seed: number, hostile: boolean) {
   const r = rng(seed);
   const key = controlKey(sodium, sodium.randombytes_buf(32));
   const roster = sodium.randombytes_buf(32);
-  const names = sodium.crypto_box_keypair();
-  const person = (slot: number, name: string): Person => ({ slot, name, sign: sodium.crypto_sign_keypair(), box: sodium.crypto_box_keypair() });
+  const names = newBoxKeyPair(sodium);
+  const person = (slot: number, name: string): Person => ({ slot, name, sign: sodium.crypto_sign_keypair(), box: newBoxKeyPair(sodium) });
   const [ada, bob, cleo, vic, mal] = [person(0, 'Ada'), person(1, 'Bob'), person(2, 'Cleo'), person(3, 'Vic'), person(4, 'Mal')] as const;
   const people = [ada, bob, cleo, vic, mal];
   const secrets = new Map(people.slice(1).map((p) => [p.slot, sodium.randombytes_buf(32)]));
@@ -198,10 +199,10 @@ function forge(s: Scenario): Posted | null {
     case 5: return malCtl({ t: 'remove', id: id(), time: s.time(), slot: 1 + r.int(3) });
     case 6: return malCtl({ t: 'invite', id: id(), time: s.time(), slot: 3, label: boxName(sodium, s.roster, 'Vic', ROOM, 'label', 3), check: encodeKey(sodium, r.bytes(32)), exp: s.time() + 60_000 });
     case 7: return malCtl({ t: 'room', id: id(), time: s.time(), name: boxName(sodium, s.roster, 'Other', ROOM, 'room', 0), ends: 1, pw: true, max: 2, ttl: 300 });
-    case 8: return malCtl({ t: 'box', id: id(), time: s.time(), n: r.pick([1, 2, 65, 1000, MAX_BOX_N]), box: encodeKey(sodium, sodium.crypto_box_keypair().publicKey) });
+    case 8: return malCtl({ t: 'box', id: id(), time: s.time(), n: r.pick([1, 2, 65, 1000, MAX_BOX_N]), box: encodeKey(sodium, newBoxKeyPair(sodium).publicKey) });
     case 9: { // keys for the victim sealed to a key it never had, or a commitment that does not match
       const place = { roomId: ROOM, slot: mal.slot, gen: malChain.gen, index: malChain.index };
-      const junk = sodium.crypto_box_keypair().publicKey;
+      const junk = newBoxKeyPair(sodium).publicKey;
       return malCtl({
         t: 'keys', id: id(), time: s.time(), gen: malChain.gen, index: malChain.index + r.int(300),
         commit: r.chance(0.5) ? chainCommit(sodium, malChain.ck, place) : encodeKey(sodium, r.bytes(32)),

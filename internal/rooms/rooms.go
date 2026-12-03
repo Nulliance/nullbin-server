@@ -32,7 +32,7 @@ import (
 const (
 	MaxSlots       = 20          // members per room, including the creator
 	MaxRecords     = 1000        // encrypted records (messages and notices) per room
-	MaxRecordBytes = 16 << 10    // one encrypted record
+	MaxRecordBytes = 32 << 10    // one encrypted record: a key delivery to 19 members, each sealed with X-Wing (post-quantum), takes up to about 31 KiB
 	MinRecordBytes = 1 + 24 + 16 // version byte, nonce and authentication tag
 	MaxReadBatch   = 200         // records returned by one read
 	MaxReadBytes   = 64 << 10    // record bytes returned by one read (at least one record); small, as each read is buffered whole

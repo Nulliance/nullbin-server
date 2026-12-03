@@ -1046,16 +1046,16 @@ required for every change.
 **Keys.** A room key (32 random bytes) travels only in invite links, after
 the `#`. It encrypts *control records*: joins, admits, the room name, invite labels,
 removals and key deliveries (`crypto_kdf` context `nbroomen`,
-XChaCha20-Poly1305, additional data `nullbin room v1 <room> <slot>`). Names,
+XChaCha20-Poly1305, additional data `nullbin room v2 <room> <slot>`). Names,
 the room's name and labels inside them are encrypted again, padded to 160
 bytes, under a *roster key* that only members get: the creator makes it, and
 seals it to each member in the `admit` that lets them in (with their name,
 encrypted under it). A joiner's join carries its name sealed to the
-creator's *name key* (an X25519 key in the creator's join), so only the
+creator's *name key* (an X-Wing key in the creator's join), so only the
 creator reads it before letting them in. So the room key, which every
 invite link carries, shows who is in the room only as places and public
 keys. Each
-member's browser makes an Ed25519 signing key and an X25519 key and announces
+member's browser makes an Ed25519 signing key and an X-Wing receiving key and announces
 both in its join record, signed with that signing key. Every record is
 signed and checked against its slot's keys. Invite links also carry the
 creator's signing key, a per-invite secret and the invite's place
@@ -1069,7 +1069,9 @@ key; it admits each place once, when it sees joins with a valid proof that
 all carry the same keys. (Only the holder of a place's member token can post
 as that place, so two different ones mean the server let someone else post
 there; it then admits neither.) So the room key alone adds nobody, even with
-the server's help. X25519 keys of low order are refused. Each tab remembers the keys
+the server's help. Receiving keys that are not valid X-Wing keys (an
+X25519 half of low order, or an ML-KEM half that fails FIPS 203's check)
+are refused. Each tab remembers the keys
 it has seen for each place and the removals, and refuses a later history
 that contradicts them. Only slot 0 (the creator) may name the room, label
 invites, admit and announce removals. The creator also signs the chat's
@@ -1086,8 +1088,8 @@ groups). Each member has a sending chain: a 32-byte chain key `CK`, from which
 each message's key is `crypto_kdf(CK, 1, "nbrmmsgk")` and the next chain key is
 `crypto_kdf(CK, 1, "nbrmnext")`. Keys are deleted once used, by the sender
 and by every reader. A member hands their chain to each other member in a
-`keys` record, sealed to that member's X25519 key with `crypto_box_seal`
-together with a 16-byte BLAKE2b hash of the room, the sender's slot and the
+`keys` record, sealed to that member's X-Wing key (see **Post-quantum**
+below) together with a 16-byte BLAKE2b hash of the room, the sender's slot and the
 chain position, so the room key alone reads no message and nobody can hand
 on someone else's chain as their own. Each delivery also carries a 16-byte
 *commitment* to the chain key at its position (a BLAKE2b hash keyed with it):
@@ -1100,7 +1102,7 @@ position, so they read only what is sent after they join. Readers step a
 chain forward only after a message decrypts and its signature checks, at most
 1,000 messages ahead, and never move a chain back.
 
-**Receiving keys rotate too.** Each member's X25519 receiving keys are
+**Receiving keys rotate too.** Each member's X-Wing receiving keys are
 numbered (0 in their join record, then signed `box` records), and each key
 delivery names the number it was sealed to. After a delivery arrives, the
 member announces a new key at their next successful check for messages, at
@@ -1118,6 +1120,20 @@ showing a member who joined later only an older key of someone's; that
 someone is warned when a delivery reaches them sealed to a key they had
 replaced more than ten minutes before. A member also checks that the join
 record for their own place carries their own signing key, and warns if not.
+
+**Post-quantum.** Every public-key encryption in a Null Chat (chain key
+deliveries, the roster key in an `admit`, a joiner's name) is sealed with
+X-Wing, libsodium's hybrid of ML-KEM-768 and X25519: a fresh encapsulation
+per seal, then XChaCha20-Poly1305 under a BLAKE2b key derived from its
+shared secret, the recipient's key and the KEM ciphertext. A seal stays
+secret unless both ML-KEM and X25519 are broken, so someone who records a
+room today (with an invite link) cannot read it later with a quantum
+computer. Everything else is symmetric with 256-bit keys, as pastes are.
+Signatures remain Ed25519: forging one takes a quantum computer while the
+room is live, and a recorded room's signatures do not help to read it. The
+cost is size: a receiving key is 1,216 bytes and each sealed key 1,184, so a
+key delivery to 19 members is about 31 KiB, and records may be up to 32 KiB.
+See [ROOM_PROTOCOL.md](ROOM_PROTOCOL.md) (section 3).
 
 **Copies of a member's keys.** Each tab saves a hash of every record it
 posts before posting it, and keeps it even when posting fails. Every message
@@ -1213,7 +1229,7 @@ the room still exists):
   Requires an unexpired pending place with a posted announcement; retries are safe.
   Admitted members keep their place after the invite deadline.
 - `POST /{id}/records` (with `Nullbin-Member-Token`, `application/octet-stream`,
-  41 bytes to 16 KiB) stores one record and stamps it with the sender's slot.
+  41 bytes to 32 KiB) stores one record and stamps it with the sender's slot.
   Before admission, only one immutable announcement is allowed: an exact
   retry returns its existing index, and a different record gets `403`.
   `409` after 1,000 records or 4 MiB, or when the creator's network holds

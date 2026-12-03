@@ -19,7 +19,7 @@
 //      next CK      = crypto_kdf(CK, 1, "nbrmnext")
 //    and each key is deleted once used. A member hands their current CK to
 //    each other member in a "keys" control record, sealed to that member's
-//    current X25519 receiving key (crypto_box_seal), together with a hash
+//    current receiving key (kemSeal, below), together with a hash
 //    binding it to the room, the sender's slot and the chain position, so
 //    the room key alone cannot read any message and nobody can pass off
 //    another member's chain as theirs. Chains restart from a fresh random CK (a new
@@ -27,15 +27,25 @@
 //    member never gets the new ones.
 //
 //    Receiving keys rotate too: soon after a delivery arrives, the member
-//    announces a new X25519 key (a numbered "box" record) and deletes the
+//    announces a new receiving key (a numbered "box" record) and deletes the
 //    old secret a little later. So a delivery recorded today cannot be
 //    opened with a key stolen from the member's device later on.
 //
+// Post-quantum: every receiving key (and the creator's name key) is an
+// X-Wing key (draft-connolly-cfrg-xwing-kem): ML-KEM-768 and X25519 combined,
+// so a sealed key stays secret unless both are broken. Someone who records a
+// room today and later has a quantum computer still cannot open its key
+// deliveries, names or roster key. Everything else is symmetric (256-bit
+// keys). Signatures stay Ed25519: forging one needs a quantum computer at
+// the time, not later, so recorded rooms are not at risk from them.
+//
 // Every record is signed (Ed25519) by its sender. A member's signing key and
-// X25519 key arrive in their own join record, signed with that signing key.
+// receiving key arrive in their own join record, signed with that signing key.
 //
 // Wire formats (what the server stores):
-//   control: 1 || nonce (24) || AEAD(plaintext, AD = "nullbin room v1 <room> <slot>")
+//   control: 4 || nonce (24) || AEAD(plaintext, AD = "nullbin room v2 <room> <slot>")
+//            (4, not 2: version bytes 1 and 2 were used by earlier pages, whose
+//            control records and messages this one recognizes as theirs)
 //   message: 3 || generation (4, BE) || index (4, BE) || nonce (24) ||
 //            AEAD(plaintext, key = message key,
 //                 AD = "nullbin room msg v1 <room> <slot> <generation> <index>") ||
@@ -45,7 +55,7 @@
 //            decrypt its own messages, can still tell them from a copy's.
 //   plaintext: length of JSON (4, BE) || JSON || signature (64) || zeros, to
 //              paddedLength(n, 1024): a record's size shows only a range.
-// Signatures cover "nullbin room record v1\0<room>\0<slot>\0" || JSON for
+// Signatures cover "nullbin room record v2\0<room>\0<slot>\0" || JSON for
 // control records, and "nullbin room message v1\0<room>\0<slot>\0<generation>
 // \0<index>\0" || JSON for messages.
 
@@ -56,13 +66,15 @@ import { cleanName } from './comments.ts';
 import { cleanFileName } from './zip.ts';
 
 export const ROOM_KEY_BYTES = 32;
-export const CONTROL_VERSION = 1;
+export const CONTROL_VERSION = 4;
 export const MESSAGE_VERSION = 3;
+/** Version bytes of records from earlier pages: control records with X25519 keys (1) and messages without forward secrecy (2). */
+export const OLDER_VERSIONS: readonly number[] = [1, 2];
 export const RECORD_MIN_PADDED = 1024;
 /** Messages pad to at least this: their receipts (one per place) take about 1.2 KiB, and short messages should all be one size. */
 export const MESSAGE_MIN_PADDED = 2048;
 /** Must match the server's limit. */
-export const MAX_RECORD_BYTES = 16 * 1024;
+export const MAX_RECORD_BYTES = 32 * 1024;
 export const MAX_SLOTS = 20;
 /** The smallest member limit a room may set: its creator and one other. */
 export const MIN_MEMBERS = 2;
@@ -93,10 +105,17 @@ const TAG_BYTES = 16;
 const MESSAGE_HEAD = 1 + 4 + 4 + NONCE_BYTES;
 const OUTER_SIG_BYTES = 64;
 const BINDING_BYTES = 16;
-const SEALED_KEY_BYTES = 32 + BINDING_BYTES + 48; // crypto_box_seal of a chain key and its binding
+/** An X-Wing public key: ML-KEM-768's (1184 bytes) then X25519's (32). */
+export const BOX_PUBLIC_BYTES = 1216;
+/** An X-Wing secret key: a 32-byte seed. */
+export const BOX_SECRET_BYTES = 32;
+const KEM_CT_BYTES = 1120;
+const SEAL_OVERHEAD = KEM_CT_BYTES + TAG_BYTES;
+const SEALED_KEY_BYTES = SEAL_OVERHEAD + 32 + BINDING_BYTES; // kemSeal of a chain key and its binding
 const ID = /^[0-9a-f]{32}$/;
 const B64URL_32 = /^[A-Za-z0-9_-]{43}$/;
-const B64URL_SEALED = /^[A-Za-z0-9_-]{128}$/;
+const B64URL_BOX = /^[A-Za-z0-9_-]{1622}$/; // BOX_PUBLIC_BYTES
+const B64URL_SEALED = /^[A-Za-z0-9_-]{1579}$/; // SEALED_KEY_BYTES
 const B64URL_16 = /^[A-Za-z0-9_-]{22}$/;
 
 /** Control records: encrypted with the room key. */
@@ -105,8 +124,9 @@ export type ControlRecord =
   // joins must also prove the room's password; max: the most members at
   // once, the creator included; ttl: how long an invite works (seconds).
   | { t: 'room'; id: string; time: number; name: string; ends: number; pw: boolean; max: number; ttl: number }
+  // box: the member's first receiving key (X-Wing).
   // name: the creator's own, boxName(roster key, "member", 0), with namekey,
-  // the X25519 key joiners seal their names to; anyone else's, sealName(namekey).
+  // the X-Wing key joiners seal their names to; anyone else's, sealName(namekey).
   | { t: 'join'; id: string; time: number; name: string; key: string; box: string; proof?: string; namekey?: string }
   // label: boxName(roster key, "label", slot).
   // exp: when the invite stops working (ms, the creator's clock).
@@ -228,7 +248,7 @@ export function newChain(sodium: Sodium, gen: number): Chain {
 const enc = new TextEncoder();
 
 function controlAD(roomId: string, slot: number): Uint8Array {
-  return enc.encode(`nullbin room v1 ${roomId} ${slot}`);
+  return enc.encode(`nullbin room v2 ${roomId} ${slot}`);
 }
 
 function messageAD(roomId: string, slot: number, gen: number, index: number): Uint8Array {
@@ -243,7 +263,7 @@ function concat(head: Uint8Array, json: Uint8Array): Uint8Array {
 }
 
 function controlSigned(roomId: string, slot: number, json: Uint8Array): Uint8Array {
-  return concat(enc.encode(`nullbin room record v1\0${roomId}\0${slot}\0`), json);
+  return concat(enc.encode(`nullbin room record v2\0${roomId}\0${slot}\0`), json);
 }
 
 function messageSigned(roomId: string, slot: number, gen: number, index: number, json: Uint8Array): Uint8Array {
@@ -378,7 +398,7 @@ export function contentHash(sodium: Sodium, record: MessageRecord): string {
 
 // Names, labels and the room's name, padded to one size before encryption.
 const NAME_PAD = 160;
-const SEALED_NAME = /^[A-Za-z0-9_-]{299}$/; // crypto_box_seal of NAME_PAD bytes and a 16-byte binding
+const SEALED_NAME = /^[A-Za-z0-9_-]{1750}$/; // kemSeal of NAME_PAD bytes and a 16-byte binding
 const BOXED_NAME = /^[A-Za-z0-9_-]{267}$/; // nonce || XChaCha20-Poly1305 of NAME_PAD bytes
 const b64u = (sodium: Sodium, b: Uint8Array) => sodium.to_base64(b, sodium.base64_variants.URLSAFE_NO_PADDING);
 
@@ -447,17 +467,97 @@ export function sealName(sodium: Sodium, name: string, nameKey: Uint8Array, plac
   const plain = new Uint8Array(NAME_PAD + 16);
   plain.set(padName(name));
   plain.set(nameBinding(sodium, place), NAME_PAD);
-  return b64u(sodium, sodium.crypto_box_seal(plain, nameKey));
+  return b64u(sodium, kemSeal(sodium, plain, nameKey, 'name'));
 }
 
 /** Opens sealName's output with the creator's name key pair, for the join it must belong to, or returns null. */
 export function openSealedName(sodium: Sodium, sealed: string, nameKey: Uint8Array, nameSecret: Uint8Array, place: NamePlace): string | null {
   try {
-    const plain = sodium.crypto_box_seal_open(sodium.from_base64(sealed, sodium.base64_variants.URLSAFE_NO_PADDING), nameKey, nameSecret);
-    if (plain.length !== NAME_PAD + 16 || !sodium.memcmp(plain.subarray(NAME_PAD), nameBinding(sodium, place))) return null;
+    const plain = kemOpen(sodium, sodium.from_base64(sealed, sodium.base64_variants.URLSAFE_NO_PADDING), nameKey, nameSecret, 'name', NAME_PAD + 16);
+    if (!plain || !sodium.memcmp(plain.subarray(NAME_PAD), nameBinding(sodium, place))) return null;
     return unpadName(plain.subarray(0, NAME_PAD));
   } catch {
     return null;
+  }
+}
+
+// --- Post-quantum sealing (X-Wing) ---
+
+/** A new receiving (or name) key pair: X-Wing, whose secret key is a 32-byte seed. */
+export function newBoxKeyPair(sodium: Sodium): { publicKey: Uint8Array; privateKey: Uint8Array } {
+  const kp = sodium.crypto_kem_xwing_keypair();
+  return { publicKey: kp.publicKey, privateKey: kp.privateKey };
+}
+
+/** The public key of an X-Wing secret key (seed). */
+export function boxPublicKey(sodium: Sodium, secret: Uint8Array): Uint8Array {
+  if (secret.length !== BOX_SECRET_BYTES) throw new Error('bad box secret');
+  const kp = sodium.crypto_kem_xwing_seed_keypair(secret);
+  sodium.memzero(kp.privateKey);
+  return kp.publicKey;
+}
+
+/** What a seal is for: its key is derived under this label, so one kind cannot pass for another. */
+type SealKind = 'chain key' | 'name';
+
+const ZERO_NONCE = new Uint8Array(NONCE_BYTES);
+
+/**
+ * The one-time key of one seal: BLAKE2b, keyed by the X-Wing shared secret,
+ * of the seal's kind, the recipient's public key and the KEM ciphertext.
+ * X-Wing's own combiner already binds its X25519 half to the ciphertext and
+ * key; hashing all of both here binds the ML-KEM half too.
+ */
+function sealKey(sodium: Sodium, shared: Uint8Array, kind: SealKind, publicKey: Uint8Array, kemCt: Uint8Array): Uint8Array {
+  const label = enc.encode(`nullbin room seal v2 ${kind}\0`);
+  const msg = new Uint8Array(label.length + publicKey.length + kemCt.length);
+  msg.set(label, 0);
+  msg.set(publicKey, label.length);
+  msg.set(kemCt, label.length + publicKey.length);
+  return sodium.crypto_generichash(32, msg, shared);
+}
+
+/**
+ * Seals `plain` to an X-Wing public key, as crypto_box_seal does for an
+ * X25519 one: KEM ciphertext (1120) || XChaCha20-Poly1305(plain) under a
+ * key derived from a fresh shared secret. The key is used once, so its
+ * nonce is zero. Throws if the public key is not a valid X-Wing key.
+ */
+function kemSeal(sodium: Sodium, plain: Uint8Array, publicKey: Uint8Array, kind: SealKind): Uint8Array {
+  if (publicKey.length !== BOX_PUBLIC_BYTES) throw new Error('bad box key');
+  const { ciphertext, sharedSecret } = sodium.crypto_kem_xwing_enc(publicKey);
+  const k = sealKey(sodium, sharedSecret, kind, publicKey, ciphertext);
+  sodium.memzero(sharedSecret);
+  try {
+    const ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plain, enc.encode(`nullbin room seal v2 ${kind}`), null, ZERO_NONCE, k);
+    const out = new Uint8Array(ciphertext.length + ct.length);
+    out.set(ciphertext, 0);
+    out.set(ct, ciphertext.length);
+    return out;
+  } finally {
+    sodium.memzero(k);
+  }
+}
+
+/**
+ * Opens kemSeal's output with our key pair, or returns null. It must hold
+ * exactly `length` bytes. A changed KEM ciphertext decapsulates to an
+ * unrelated secret (ML-KEM's implicit rejection), so the AEAD refuses it.
+ */
+function kemOpen(sodium: Sodium, sealed: Uint8Array, publicKey: Uint8Array, secret: Uint8Array, kind: SealKind, length: number): Uint8Array | null {
+  if (sealed.length !== SEAL_OVERHEAD + length || publicKey.length !== BOX_PUBLIC_BYTES || secret.length !== BOX_SECRET_BYTES) return null;
+  const kemCt = sealed.subarray(0, KEM_CT_BYTES);
+  let shared: Uint8Array | null = null;
+  let k: Uint8Array | null = null;
+  try {
+    shared = sodium.crypto_kem_xwing_dec(kemCt, secret);
+    k = sealKey(sodium, shared, kind, publicKey, kemCt);
+    return sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, sealed.subarray(KEM_CT_BYTES), enc.encode(`nullbin room seal v2 ${kind}`), ZERO_NONCE, k);
+  } catch {
+    return null;
+  } finally {
+    if (shared) sodium.memzero(shared);
+    if (k) sodium.memzero(k);
   }
 }
 
@@ -567,13 +667,14 @@ function binding(sodium: Sodium, p: ChainPlace, to: number): Uint8Array {
   return sodium.crypto_generichash(BINDING_BYTES, enc.encode(`nullbin room chain key v2 ${p.roomId} ${p.slot} ${p.gen} ${p.index} to ${to}`), null);
 }
 
-/** Seals a chain key, bound to its place and its recipient's place `to`, to one member's X25519 public key. */
+/** Seals a chain key, bound to its place and its recipient's place `to`, to one member's X-Wing public key. */
 export function sealChainKey(sodium: Sodium, ck: Uint8Array, boxPublic: Uint8Array, place: ChainPlace, to: number): string {
+  if (ck.length !== 32) throw new Error('bad chain key');
   const plain = new Uint8Array(32 + BINDING_BYTES);
   plain.set(ck);
   plain.set(binding(sodium, place, to), 32);
   try {
-    return sodium.to_base64(sodium.crypto_box_seal(plain, boxPublic), sodium.base64_variants.URLSAFE_NO_PADDING);
+    return sodium.to_base64(kemSeal(sodium, plain, boxPublic, 'chain key'), sodium.base64_variants.URLSAFE_NO_PADDING);
   } finally {
     sodium.memzero(plain);
   }
@@ -589,8 +690,8 @@ export function openChainKey(sodium: Sodium, sealed: string, boxPublic: Uint8Arr
   try {
     const bytes = sodium.from_base64(sealed, sodium.base64_variants.URLSAFE_NO_PADDING);
     if (bytes.length !== SEALED_KEY_BYTES) return null;
-    plain = sodium.crypto_box_seal_open(bytes, boxPublic, boxSecret);
-    if (plain.length !== 32 + BINDING_BYTES || !sodium.memcmp(plain.subarray(32), binding(sodium, place, to))) return null;
+    plain = kemOpen(sodium, bytes, boxPublic, boxSecret, 'chain key', 32 + BINDING_BYTES);
+    if (!plain || !sodium.memcmp(plain.subarray(32), binding(sodium, place, to))) return null;
     return plain.slice(0, 32);
   } catch {
     return null;
@@ -603,19 +704,35 @@ export function openChainKey(sodium: Sodium, sealed: string, boxPublic: Uint8Arr
 const PROBE = new Uint8Array(32).fill(0x5a);
 
 /**
- * True if an X25519 public key is usable: not one of the low-order points,
- * which crypto_box_seal refuses (one member announcing such a key would
- * otherwise stop everyone's key deliveries).
+ * True if an X-Wing public key is usable: its X25519 half is not one of the
+ * low-order points, and libsodium accepts it for encapsulation (which also
+ * checks its ML-KEM half, as FIPS 203 requires). A member announcing a key
+ * that fails either is refused when read, so one bad key cannot stop
+ * everyone's key deliveries.
  */
 export function boxKeyOk(sodium: Sodium, key: Uint8Array): boolean {
-  if (key.length !== 32) return false;
+  if (key.length !== BOX_PUBLIC_BYTES) return false;
   try {
-    const shared = sodium.crypto_scalarmult(PROBE, key);
+    const shared = sodium.crypto_scalarmult(PROBE, key.subarray(BOX_PUBLIC_BYTES - 32));
     const zero = shared.every((b) => b === 0);
     sodium.memzero(shared);
-    return !zero;
+    if (zero) return false;
+    const trial = sodium.crypto_kem_xwing_enc(key);
+    sodium.memzero(trial.sharedSecret);
+    return true;
   } catch {
     return false;
+  }
+}
+
+/** Decodes an X-Wing public key from canonical base64url, or returns null. */
+export function decodeBoxKey(sodium: Sodium, key: string): Uint8Array | null {
+  if (!B64URL_BOX.test(key)) return null;
+  try {
+    const b = sodium.from_base64(key, sodium.base64_variants.URLSAFE_NO_PADDING);
+    return b.length === BOX_PUBLIC_BYTES && sodium.to_base64(b, sodium.base64_variants.URLSAFE_NO_PADDING) === key ? b : null;
+  } catch {
+    return null;
   }
 }
 
@@ -823,11 +940,11 @@ export function validControl(v: unknown): v is ControlRecord {
     case 'join':
       // The creator's join carries its name boxed and its name key; any
       // other, its name sealed to that key and (for invited places) a proof.
-      return ((common(v, 'box,id,key,name,namekey,t,time') && typeof v['namekey'] === 'string' && B64URL_32.test(v['namekey']) &&
+      return ((common(v, 'box,id,key,name,namekey,t,time') && typeof v['namekey'] === 'string' && B64URL_BOX.test(v['namekey']) &&
           typeof v['name'] === 'string' && BOXED_NAME.test(v['name'])) ||
         ((common(v, 'box,id,key,name,t,time') || (common(v, 'box,id,key,name,proof,t,time') && typeof v['proof'] === 'string' && B64URL_32.test(v['proof']))) &&
           typeof v['name'] === 'string' && SEALED_NAME.test(v['name']))) &&
-        typeof v['key'] === 'string' && B64URL_32.test(v['key']) && typeof v['box'] === 'string' && B64URL_32.test(v['box']);
+        typeof v['key'] === 'string' && B64URL_32.test(v['key']) && typeof v['box'] === 'string' && B64URL_BOX.test(v['box']);
     case 'invite':
       return common(v, 'check,exp,id,label,slot,t,time') && validSlot(v['slot'], 1) && typeof v['label'] === 'string' && BOXED_NAME.test(v['label']) &&
         typeof v['check'] === 'string' && B64URL_32.test(v['check']) && typeof v['exp'] === 'number' && Number.isSafeInteger(v['exp']) && v['exp'] > 0 && v['exp'] <= MAX_TIME;
@@ -850,7 +967,7 @@ export function validControl(v: unknown): v is ControlRecord {
       return true;
     }
     case 'box':
-      return common(v, 'box,id,n,t,time') && counter(v['n'], 1) && (v['n'] as number) <= MAX_BOX_N && typeof v['box'] === 'string' && B64URL_32.test(v['box']);
+      return common(v, 'box,id,n,t,time') && counter(v['n'], 1) && (v['n'] as number) <= MAX_BOX_N && typeof v['box'] === 'string' && B64URL_BOX.test(v['box']);
     default:
       return false;
   }

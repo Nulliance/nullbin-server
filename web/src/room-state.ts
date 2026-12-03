@@ -2,7 +2,7 @@
 // Pure logic, no DOM: every rule about which records to trust lives here.
 //
 // - A slot's identity is a join record signed with the signing key it
-//   announces (along with its X25519 key). The creator (slot 0) is trusted
+//   announces (along with its X-Wing receiving key). The creator (slot 0) is trusted
 //   on its first join, which must match the creator key in the invite link.
 //   Anyone else becomes a member only once the creator's signed "admit"
 //   record names their signing key: the room key alone (which every invite
@@ -16,7 +16,7 @@
 // - Only slot 0 (the creator) may name the room, label invites and announce
 //   removals.
 // - A sender's chain key reaches us in a "keys" record sealed to one of our
-//   numbered X25519 receiving keys. We only ever move a chain forward (a
+//   numbered X-Wing receiving keys. We only ever move a chain forward (a
 //   newer generation, or a later index), so a replayed delivery cannot bring
 //   back deleted keys. Members announce new receiving keys in signed "box"
 //   records; their numbers only go up.
@@ -34,11 +34,13 @@ import {
   MAX_SLOTS,
   MAX_SKIP,
   MESSAGE_VERSION,
+  OLDER_VERSIONS,
   advanceChain,
   boxKeyOk,
   chainCommit,
   contentHash,
   checkOuterSignature,
+  decodeBoxKey,
   decodeKey,
   messagePosition,
   NO_ACK,
@@ -436,10 +438,10 @@ export class RoomState {
     this.applied++;
     if (bytes[0] === MESSAGE_VERSION) return this.incoming(from, bytes);
     if (bytes[0] !== CONTROL_VERSION) {
-      // Messages from a tab still running an older version of the page,
+      // Records from a tab still running an older version of the page,
       // which this one cannot read (and which cannot read ours). Nobody is
       // named: the version byte is not signed in a way we can check.
-      if (bytes[0] === MESSAGE_VERSION - 1) this.olderVersion = true;
+      if (bytes[0] !== undefined && OLDER_VERSIONS.includes(bytes[0])) this.olderVersion = true;
       this.rejected++;
       return null;
     }
@@ -455,9 +457,9 @@ export class RoomState {
     if (this.seen.has(seenKey)) return null;
     if (r.t === 'join') {
       const signKey = decodeKey(this.sodium, r.key);
-      const boxKey = decodeKey(this.sodium, r.box);
+      const boxKey = decodeBoxKey(this.sodium, r.box);
       // Only the creator's join carries a name key (and its name boxed).
-      const nameKey = r.namekey !== undefined ? decodeKey(this.sodium, r.namekey) : null;
+      const nameKey = r.namekey !== undefined ? decodeBoxKey(this.sodium, r.namekey) : null;
       const join = { key: r.key, box: r.box, proof: r.proof ?? null };
       // A second person with the link for a place already taken: only the
       // creator can check its proof, and then closes the place.
@@ -627,7 +629,7 @@ export class RoomState {
         return { kind: 'removed', member, slot: r.slot };
       }
       case 'box': {
-        const boxKey = decodeKey(this.sodium, r.box);
+        const boxKey = decodeBoxKey(this.sodium, r.box);
         if (!boxKey || !boxKeyOk(this.sodium, boxKey)) {
           this.rejected++;
           return null;

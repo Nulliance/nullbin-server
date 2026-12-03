@@ -33,7 +33,11 @@ fun spk(skey): pkey.
 fun sign(bitstring, skey): bitstring.
 reduc forall m: bitstring, k: skey; verify(sign(m, k), m, spk(k)) = true.
 
-(* X25519 sealed boxes (crypto_box_seal). *)
+(* Sealed boxes: an X-Wing KEM (ML-KEM-768 + X25519) and XChaCha20-Poly1305
+   under a key derived from its shared secret (kemSeal in room-crypto.ts),
+   modeled as ideal public-key encryption. The model is symbolic: it does
+   not tell classical from quantum attackers; X-Wing is what makes the seal
+   hold against the latter. *)
 fun bpk(bskey): bpkey.
 fun seal(bitstring, bpkey): bitstring.
 reduc forall m: bitstring, k: bskey; unseal(seal(m, bpk(k)), k) = m.

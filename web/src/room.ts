@@ -57,7 +57,11 @@ import {
   boxName,
   sealName,
   sealRoster,
-  decodeKey,
+  decodeBoxKey,
+  boxKeyOk,
+  boxPublicKey,
+  newBoxKeyPair,
+  BOX_PUBLIC_BYTES,
   safetyCode,
   openControl,
   sealMessage,
@@ -136,7 +140,10 @@ interface Session {
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 /** Hashes of posted records kept (a room holds 1,000 records; the rest allow for replies lost on the way). */
 const MAX_POSTED = 2000;
-const storageKey = (id: string) => `nullbin.room.${id}`;
+// v2: rooms whose receiving keys are X-Wing. A tab's session from an earlier
+// page (X25519 keys) is not read: that room's records are of a version this
+// page refuses.
+const storageKey = (id: string) => `nullbin.room.v2.${id}`;
 const b64 = (sodium: Sodium, b: Uint8Array) => sodium.to_base64(b, sodium.base64_variants.URLSAFE_NO_PADDING);
 const unb64 = (sodium: Sodium, s: string) => sodium.from_base64(s, sodium.base64_variants.URLSAFE_NO_PADDING);
 
@@ -234,7 +241,7 @@ function loadSession(sodium: Sodium, id: string): Session | null {
     }) &&
     Array.isArray(o['peerBoxes']) && o['peerBoxes'].length <= 20 && o['peerBoxes'].every((k: unknown) => {
       const x = (typeof k === 'object' && k !== null ? k : {}) as Record<string, unknown>;
-      return slotOk(x['slot']) && typeof x['n'] === 'number' && Number.isInteger(x['n']) && x['n'] >= 0 && x['n'] <= MAX_COUNTER && bytesOf(sodium, x['key'], 32);
+      return slotOk(x['slot']) && typeof x['n'] === 'number' && Number.isInteger(x['n']) && x['n'] >= 0 && x['n'] <= MAX_COUNTER && bytesOf(sodium, x['key'], BOX_PUBLIC_BYTES);
     });
   if (ok && ends === undefined) o['ends'] = null; // sessions from before expiry pinning
   if (ok && o['last'] === undefined) o['last'] = null; // sessions from before records committed to the last one
@@ -288,7 +295,7 @@ function roomError(e: unknown, fallback: string): string {
 function newIdentity(sodium: Sodium, name: string, names: { creator: { roster: Uint8Array; nameKey: Uint8Array; roomId: string } } | { sealTo: Uint8Array },
   invite?: { roomId: string; slot: number; secret: Uint8Array; password: Uint8Array | null }): { sign: Uint8Array; box: Uint8Array; join: ControlRecord & { t: 'join' } } {
   const sign = sodium.crypto_sign_keypair();
-  const box = sodium.crypto_box_keypair();
+  const box = newBoxKeyPair(sodium);
   const key = encodeKey(sodium, sign.publicKey);
   const boxKey = encodeKey(sodium, box.publicKey);
   const join: ControlRecord & { t: 'join' } = 'creator' in names
@@ -454,7 +461,7 @@ export function initRoomCreate(start: 'paste' | 'chat'): (service: 'paste' | 'ch
       // The roster key hides names, labels and the room's name from anyone
       // who has only the room key (any invite link).
       const roster = sodium.randombytes_buf(32);
-      const nameKeys = sodium.crypto_box_keypair();
+      const nameKeys = newBoxKeyPair(sodium);
       secrets.push(roster, nameKeys.privateKey);
       const me = newIdentity(sodium, name, { creator: { roster, nameKey: nameKeys.publicKey, roomId: created.id } });
       secrets.push(me.sign, me.box);
@@ -662,7 +669,8 @@ function joinFlow(sodium: Sodium, id: string, roomKey: Uint8Array, inviteToken: 
             if (r.from !== 0) return false;
             const o = openControl(sodium, key0, id, 0, r.data);
             if (o === null || o.record.t !== 'join' || o.record.key !== encodeKey(sodium, creatorKey) || !verifySignature(sodium, o, creatorKey) || o.record.namekey === undefined) return false;
-            nameKey = decodeKey(sodium, o.record.namekey);
+            nameKey = decodeBoxKey(sodium, o.record.namekey);
+            if (nameKey && !boxKeyOk(sodium, nameKey)) nameKey = null;
             return nameKey !== null;
           });
           // The first room record the creator signed holds its settings.
@@ -954,7 +962,7 @@ function openChat(sodium: Sodium, id: string, session: Session): void {
   el('room-waiting-code').textContent = session.slot === 0 ? '' : safetyCode(sodium, signPublic);
   const boxPair = (secret: string): BoxKey => {
     const secretKey = unb64(sodium, secret);
-    return { secretKey, publicKey: sodium.crypto_scalarmult_base(secretKey) };
+    return { secretKey, publicKey: boxPublicKey(sodium, secretKey) };
   };
   // Our receiving keys. A new one being announced is here too, so that
   // deliveries sealed to it open even if the announcement's reply was lost.
@@ -1302,7 +1310,7 @@ function openChat(sodium: Sodium, id: string, session: Session): void {
       // announcement has to be sent again: if the server stored it but its
       // reply was lost, members may already be sealing to it.
       if (!session.pendingBox || session.pendingBox.n !== n) {
-        const pair = sodium.crypto_box_keypair();
+        const pair = newBoxKeyPair(sodium);
         session.pendingBox = { n, secret: b64(sodium, pair.privateKey) };
         boxes.set(n, { publicKey: pair.publicKey, secretKey: pair.privateKey });
         persist();
@@ -1331,7 +1339,7 @@ function openChat(sodium: Sodium, id: string, session: Session): void {
   /** The creator's public name key, from its secret (wiped right after). */
   const nameKeyOf = (secret: string) => {
     const s = unb64(sodium, secret);
-    try { return encodeKey(sodium, sodium.crypto_scalarmult_base(s)); }
+    try { return encodeKey(sodium, boxPublicKey(sodium, s)); }
     finally { sodium.memzero(s); }
   };
   const rejoin = async () => {
@@ -1362,7 +1370,7 @@ function openChat(sodium: Sodium, id: string, session: Session): void {
    */
   const postAdmit = async (slot: number, join: Member) => {
     const rk = state.rosterKey();
-    const box = decodeKey(sodium, join.join.box);
+    const box = decodeBoxKey(sodium, join.join.box);
     if (admitting.has(slot) || !rk || !box || join.name === '') return;
     admitting.add(slot);
     // One record per place, posted again unchanged if its reply was lost.

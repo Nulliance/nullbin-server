@@ -1,7 +1,7 @@
 # Null Chat protocol
 
 This document specifies how Null Chats work, for anyone reviewing their
-security. It describes version 1 of control records and version 3 of
+security. It describes version 4 of control records and version 3 of
 message records, as implemented in `web/src/room-crypto.ts` (formats and
 primitives), `web/src/room-state.ts` (which records a tab trusts) and
 `web/src/room.ts` (what a tab sends, and when). Where this document and the
@@ -38,6 +38,13 @@ stores and relays opaque records and is not trusted. The protocol aims for:
   receipt from a split history (section 9).
 - **G6 Name privacy.** Names, invite labels and the room's name are hidden
   from the server and from anyone holding only the room key.
+- **G7 Post-quantum confidentiality.** G1 and G6 hold against someone who
+  records a room now and later has a quantum computer (and the room key).
+  Every public-key encryption is X-Wing (ML-KEM-768 with X25519), and
+  everything else is symmetric with 256-bit keys. Authenticity (G2, G3)
+  rests on Ed25519, which a quantum computer could forge only while the
+  room is live, not after the fact: a recorded room's signatures cannot be
+  used to read it.
 
 Non-goals: hiding who posts when and how much (the server sees it);
 availability (the server can withhold, delay, reorder or delete records, or
@@ -60,13 +67,14 @@ serves the website's code.
 
 ## 3. Primitives
 
-All from libsodium 1.0.x (via `libsodium-wrappers-sumo`).
+All from libsodium 1.0.22 or later (via `libsodium-wrappers-sumo`).
 
 | Name | Function |
 |---|---|
 | AEAD | `crypto_aead_xchacha20poly1305_ietf`, random 24-byte nonce |
 | Sign | Ed25519, `crypto_sign_detached` / `crypto_sign_verify_detached` |
-| Seal | `crypto_box_seal` (X25519 + XSalsa20-Poly1305, ephemeral sender key) |
+| KEM | X-Wing, `crypto_kem_xwing_*` (draft-connolly-cfrg-xwing-kem: ML-KEM-768 and X25519, combined with SHA3-256). Public key 1,216 bytes (ML-KEM's, then X25519's), secret key a 32-byte seed, ciphertext 1,120 bytes, shared secret 32 bytes |
+| Seal(m, B, kind) | see below |
 | KDF | `crypto_kdf_derive_from_key(32, 1, context, key)` (BLAKE2b) |
 | H(n, msg, key) | `crypto_generichash` (BLAKE2b) of `n` bytes, keyed or not |
 | Random | `randombytes_buf` |
@@ -74,15 +82,28 @@ All from libsodium 1.0.x (via `libsodium-wrappers-sumo`).
 Strings below are UTF-8; `<room>` is the room id (32 lowercase hex), numbers
 are decimal, `\0` is a zero byte. `b64u` is unpadded base64url.
 
+**Seal(m, B, kind)**, to an X-Wing public key B, with kind ∈ {chain key, name}:
+
+    (ct, ss) = KEM.Enc(B)
+    k        = H(32, "nullbin room seal v2 <kind>\0" || B || ct, key = ss)
+    output   = ct (1120) || AEAD(m, key = k, nonce = 24 zero bytes, AD = "nullbin room seal v2 <kind>")
+
+Each `k` comes from a fresh encapsulation and is used once, hence the fixed
+nonce. X-Wing's combiner binds its X25519 half to `ct` and B; hashing all of
+both binds the ML-KEM half too. Opening checks the exact length; a changed
+`ct` decapsulates to an unrelated secret (ML-KEM's implicit rejection), so
+the AEAD fails. The output is secret unless both ML-KEM-768 and X25519 are
+broken.
+
 ## 4. Keys and identities
 
 | Key | Made by | Held by | Purpose |
 |---|---|---|---|
 | Room key `RK` (32 B) | creator | every invite link and member | `CK_ctl = KDF(RK, "nbroomen")` encrypts control records |
 | Roster key `RO` (32 B) | creator | creator; admitted members | encrypts names, labels, the room's name |
-| Name key pair `NK` (X25519) | creator | public: creator's join; secret: creator | joiners seal their names to it |
+| Name key pair `NK` (X-Wing) | creator | public: creator's join; secret: creator | joiners seal their names to it |
 | Signing key pair `S_i` (Ed25519) | each member | own tab; public in join | signs every record; its hash is the safety code |
-| Receiving keys `B_i,n` (X25519) | each member | own tab; public in join (n = 0) and `box` records | chain keys and the roster key are sealed to them |
+| Receiving keys `B_i,n` (X-Wing) | each member | own tab; public in join (n = 0) and `box` records | chain keys and the roster key are sealed to them |
 | Invite secret `IS_j` (32 B) | creator | creator's tab; invite link for place j | proves a join came from that link |
 | Password key `PK` (32 B) | creator, and each joiner, from the chat's password | creator's tab; a joiner only while joining | with IS_j, proves a join knew the password (optional) |
 | Chain key `CK` (32 B) | each sender, per generation | sender; members it was delivered to | derives one key per message |
@@ -114,11 +135,14 @@ format's padding: `min` for anything smaller, then Padmé), with `min` = 1024
 for control records and 2048 for messages. Readers require exactly that
 length and all-zero padding.
 
-**Control record** (version 1):
+**Control record** (version 4):
 
-    1 || nonce (24) || AEAD(plain, key = CK_ctl, AD = "nullbin room v1 <room> <from>")
+    4 || nonce (24) || AEAD(plain, key = CK_ctl, AD = "nullbin room v2 <room> <from>")
 
-signature = `Sign(S_from, "nullbin room record v1\0<room>\0<from>\0" || JSON)`.
+signature = `Sign(S_from, "nullbin room record v2\0<room>\0<from>\0" || JSON)`.
+Version bytes 1 (control records with X25519 keys, from earlier pages) and
+2 (messages without forward secrecy) are refused, and the reader says that
+someone has an older page open.
 
 **Message record** (version 3):
 
@@ -138,7 +162,9 @@ replaced key is zeroed. gen ≥ 1; gen and index ≤ 2^31 − 1.
 **Sealed chain key** (in a `keys` record), for sender place s, at (gen,
 index), to member place t, with t's receiving key B:
 
-    Seal(CK || H(16, "nullbin room chain key v2 <room> <s> <gen> <index> to <t>"), B)
+    Seal(CK || H(16, "nullbin room chain key v2 <room> <s> <gen> <index> to <t>"), B, "chain key")
+
+1,184 bytes (1,579 characters of base64url).
 
 The roster key in an `admit` for place t uses the same construction with
 s = −1 − t, gen = index = 0, sealed to t's join receiving key (n = 0).
@@ -149,7 +175,7 @@ s = −1 − t, gen = index = 0, sealed to t's join receiving key (n = 0).
 160, as `b64u(nonce || AEAD(pad, key = RO, AD = "nullbin room name v1 <room> <kind> <place>"))`,
 kind ∈ {member, label, room}.
 
-**Sealed name** (a joiner's): `b64u(Seal(pad || H(16, "nullbin room sealed name v1 <room> <j> <key> <box>"), NK_public))`,
+**Sealed name** (a joiner's): `b64u(Seal(pad || H(16, "nullbin room sealed name v1 <room> <j> <key> <box>"), NK_public, "name"))`,
 where key and box are the joiner's public keys as in their join.
 
 **Join proof**: `b64u(H(32, "nullbin room join v1 <room> <j> <key> <box>", key = IS_j))`;
@@ -166,13 +192,13 @@ Records are deduplicated by `from` and `id` (joins also by key).
 
 | `t` | Fields | Who may post | Accepted when |
 |---|---|---|---|
-| `join` | `key`, `box`, `name`; creator: `namekey`; others: `proof` | the joiner, at their place | signed by `key`; `box` (and `namekey`) not low-order; place 0 carries `namekey`, others do not; place not removed, no member there yet. Place 0: accepted, and must match a pinned creator key (else *conflict*). Others: a member at once if the creator already admitted that `key` (else rejected); otherwise kept waiting for an admit |
+| `join` | `key`, `box`, `name`; creator: `namekey`; others: `proof` | the joiner, at their place | signed by `key`; `box` (and `namekey`) a valid X-Wing key (its X25519 half not low-order, and accepted for encapsulation, which checks its ML-KEM half as FIPS 203 requires); place 0 carries `namekey`, others do not; place not removed, no member there yet. Place 0: accepted, and must match a pinned creator key (else *conflict*). Others: a member at once if the creator already admitted that `key` (else rejected); otherwise kept waiting for an admit |
 | `room` | `name` (boxed), `ends`, `pw` (boolean), `max` (2 to 20), `ttl` (300, 900 or 3600: the longest any invite may work) | creator | first one only |
 | `invite` | `slot`, `label` (boxed), `check`, `exp` (ms) | creator | first per place |
 | `admit` | `slot`, `key`, `roster`, `name` (boxed) | creator | first per place; a second with another `key` raises *conflict*; ignored for removed places; refused (*over limit*) if the places admitted and not removed, the creator's included, already reach `max` |
 | `remove` | `slot` (not 0) | creator | always (permanent) |
 | `keys` | `gen`, `index`, `commit`, `to: [{slot, n, box}]` | any member | see section 7.4 |
-| `box` | `n` (1 to 4096), `box` | any member | `n` = current + 1 to current + 64; same `n` with another key is *equivocation* |
+| `box` | `n` (1 to 4096), `box` | any member | `box` a valid X-Wing key (as for joins); `n` = current + 1 to current + 64; same `n` with another key is *equivocation* |
 
 Every control record except a join must be signed by the current signing
 key of its `from` place, and that place must be a member that is not
@@ -549,7 +575,7 @@ short list, so comparing safety codes is the real check.
 | Constant | Value |
 |---|---|
 | Places | 20 (0 is the creator) |
-| Records per room / bytes per record | 1,000 / 16 KiB |
+| Records per room / bytes per record / bytes per room | 1,000 / 32 KiB / 4 MiB (a key delivery to 19 members takes up to about 31 KiB) |
 | New chain | after 50 messages, and after a removal |
 | Skip ahead in one chain | at most 200 messages |
 | Receiving-key numbers | 1 to 4,096, at most 64 ahead |

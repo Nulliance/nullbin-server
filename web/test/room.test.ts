@@ -53,7 +53,7 @@ import {
   type MessageRecord,
 } from '../src/room-crypto.ts';
 import { RoomState, nameSkeleton, resembles } from '../src/room-state.ts';
-import { MAX_BOX_N, checkJoinProof, inviteCheck, joinProof, roomPasswordKey } from '../src/room-crypto.ts';
+import { BOX_PUBLIC_BYTES, BOX_SECRET_BYTES, CONTROL_VERSION, MAX_BOX_N, MAX_COUNTER, boxPublicKey, newBoxKeyPair, checkJoinProof, inviteCheck, joinProof, roomPasswordKey } from '../src/room-crypto.ts';
 
 const sodium = await loadSodium();
 const ROOM = '0123456789abcdef0123456789abcdef';
@@ -62,11 +62,11 @@ const key = controlKey(sodium, roomKey);
 const enc = new TextEncoder();
 
 interface Person { slot: number; sign: { publicKey: Uint8Array; privateKey: Uint8Array }; box: { publicKey: Uint8Array; privateKey: Uint8Array } }
-const person = (slot: number): Person => ({ slot, sign: sodium.crypto_sign_keypair(), box: sodium.crypto_box_keypair() });
+const person = (slot: number): Person => ({ slot, sign: sodium.crypto_sign_keypair(), box: newBoxKeyPair(sodium) });
 const id = () => newRecordId(sodium);
 // The creator's roster key and name key, shared by every test room.
 const ROSTER = sodium.randombytes_buf(32);
-const NAMES = sodium.crypto_box_keypair();
+const NAMES = newBoxKeyPair(sodium);
 /** A join: the creator's carries its name under the roster key and its name key; others', their name sealed to it. */
 const join = (p: Person, name: string): ControlRecord => (p.slot === 0
   ? { t: 'join', id: id(), time: 1, name: boxName(sodium, ROSTER, name, ROOM, 'member', 0), key: encodeKey(sodium, p.sign.publicKey), box: encodeKey(sodium, p.box.publicKey), namekey: encodeKey(sodium, NAMES.publicKey) }
@@ -177,6 +177,41 @@ test('chain keys reach only the member they are sealed to', () => {
   }
 });
 
+test('chain keys are sealed with X-Wing (post-quantum): any change to the seal, KEM ciphertext included, is refused', () => {
+  const b = person(1);
+  const place = { roomId: ROOM, slot: 0, gen: 1, index: 0 };
+  const ck = sodium.randombytes_buf(32);
+  const sealed = sealChainKey(sodium, ck, b.box.publicKey, place, b.slot);
+  const bytes = sodium.from_base64(sealed, sodium.base64_variants.URLSAFE_NO_PADDING);
+  assert.equal(bytes.length, 1120 + 32 + 16 + 16, 'X-Wing ciphertext, then the key and its binding with a tag');
+  assert.notEqual(sealChainKey(sodium, ck, b.box.publicKey, place, b.slot), sealed, 'a fresh encapsulation every time');
+  for (let i = 0; i < bytes.length; i += 37) {
+    const t = bytes.slice();
+    t[i]! ^= 1;
+    assert.equal(openChainKey(sodium, sodium.to_base64(t, sodium.base64_variants.URLSAFE_NO_PADDING), b.box.publicKey, b.box.privateKey, place, b.slot), null, `flipped byte ${i}`);
+  }
+  // The secret key is the X-Wing seed; its public key follows from it.
+  assert.deepEqual(boxPublicKey(sodium, b.box.privateKey), b.box.publicKey);
+  assert.equal(b.box.privateKey.length, BOX_SECRET_BYTES);
+  assert.equal(b.box.publicKey.length, BOX_PUBLIC_BYTES);
+  // Opened with a public key that is not ours, the derived key differs.
+  assert.equal(openChainKey(sodium, sealed, person(2).box.publicKey, b.box.privateKey, place, b.slot), null);
+  // A sealed name is not a sealed chain key, even cut to its length.
+  const name = sodium.from_base64(sealName(sodium, 'Bo', b.box.publicKey, { roomId: ROOM, slot: 1, key: 'k', box: 'b' }), sodium.base64_variants.URLSAFE_NO_PADDING);
+  assert.equal(openChainKey(sodium, sodium.to_base64(name.subarray(0, bytes.length), sodium.base64_variants.URLSAFE_NO_PADDING), b.box.publicKey, b.box.privateKey, place, b.slot), null);
+});
+
+test('records from earlier pages (X25519 keys) are recognized as an older version and refused', () => {
+  const a = person(0);
+  const s = stateOf(a);
+  const plain = new Uint8Array(1024);
+  const nonce = sodium.randombytes_buf(24);
+  const ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plain, enc.encode(`nullbin room v1 ${ROOM} 0`), null, nonce, key);
+  assert.equal(s.apply(0, new Uint8Array([1, ...nonce, ...ct])), null);
+  assert.equal(s.olderVersion, true);
+  assert.equal(s.members.size, 0);
+});
+
 test('short messages and control records have fixed sizes; the longest still fits', () => {
   const a = person(3);
   const chain = newChain(sodium, 1);
@@ -188,15 +223,28 @@ test('short messages and control records have fixed sizes; the longest still fit
   // The largest JSON a valid message makes: three UTF-8 bytes per character.
   const big = sealChained(sodium, chain, ROOM, 3, a.sign.privateKey, { ...msg('\u20AC'.repeat(MAX_MESSAGE_LENGTH)), reply: { id: id(), author: 19 } });
   assert.ok(big.length <= MAX_RECORD_BYTES, `${big.length}`);
-  // A key delivery to 19 members fits too.
+  // A key delivery to 19 members fits too, even with every number at its
+  // largest (X-Wing seals make it the largest record).
   const all = Array.from({ length: 19 }, (_, i) => person(i + 1));
   assert.ok(ctl(a, keysFor(a, chain, ...all)).length <= MAX_RECORD_BYTES);
+  const last = { gen: MAX_COUNTER, index: MAX_COUNTER - 1, ck: sodium.randombytes_buf(32) };
+  const place = { roomId: ROOM, slot: 19, gen: last.gen, index: last.index };
+  const worst: ControlRecord = {
+    t: 'keys', id: id(), time: 8_640_000_000_000_000, gen: last.gen, index: last.index, commit: chainCommit(sodium, last.ck, place),
+    to: Array.from({ length: 19 }, (_, i) => ({ slot: i, n: MAX_COUNTER, box: sealChainKey(sodium, last.ck, all[i]!.box.publicKey, place, i) })),
+  };
+  const worstBytes = sealControl(sodium, key, ROOM, 19, person(19).sign.privateKey, worst);
+  assert.ok(worstBytes.length <= MAX_RECORD_BYTES, `${worstBytes.length}`);
+  // So do the largest join and receiving-key records.
+  const joiner = person(19);
+  const bigJoin = { ...join(joiner, 'x'.repeat(40)), time: 8_640_000_000_000_000, proof: encodeKey(sodium, sodium.randombytes_buf(32)) };
+  assert.ok(ctl(joiner, bigJoin).length <= MAX_RECORD_BYTES);
 });
 
 function sealRaw(plain: Uint8Array, slot = 0): Uint8Array {
   const nonce = sodium.randombytes_buf(24);
-  const ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plain, enc.encode(`nullbin room v1 ${ROOM} ${slot}`), null, nonce, key);
-  return new Uint8Array([1, ...nonce, ...ct]);
+  const ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plain, enc.encode(`nullbin room v2 ${ROOM} ${slot}`), null, nonce, key);
+  return new Uint8Array([CONTROL_VERSION, ...nonce, ...ct]);
 }
 function layoutOf(json: Uint8Array, padTo: number, length = json.length, filler = 0): Uint8Array {
   const out = new Uint8Array(padTo).fill(filler);
@@ -226,7 +274,7 @@ test('records must carry exactly their padding', () => {
 test('every record type has an exact schema', () => {
   const p = person(0);
   const good: unknown[] = [
-    roomRec(''), join(p, 'Ada'), { t: 'box', id: id(), time: 1, n: 1, box: encodeKey(sodium, sodium.randombytes_buf(32)) },
+    roomRec(''), join(p, 'Ada'), { t: 'box', id: id(), time: 1, n: 1, box: encodeKey(sodium, newBoxKeyPair(sodium).publicKey) },
     inviteRec(19, ''), { t: 'remove', id: id(), time: 1, slot: 1 },
     keysFor(p, newChain(sodium, 1), person(1)), admit(person(3)),
   ];
@@ -246,7 +294,14 @@ test('every record type has an exact schema', () => {
     { ...k, gen: 0 }, { ...k, index: -1 }, { ...k, to: [] }, { ...k, to: [k.t === 'keys' ? k.to[0] : null, k.t === 'keys' ? k.to[0] : null] },
     { ...k, to: [{ slot: 1, n: 0, box: 'short' }] }, { ...k, to: [{ slot: 20, n: 0, box: k.t === 'keys' ? k.to[0]!.box : '' }] },
     { ...k, to: [{ slot: 1, box: k.t === 'keys' ? k.to[0]!.box : '' }] }, { ...k, to: [{ slot: 1, n: -1, box: k.t === 'keys' ? k.to[0]!.box : '' }] },
-    { t: 'box', id: id(), time: 1, n: 0, box: encodeKey(sodium, sodium.randombytes_buf(32)) }, { t: 'box', id: id(), time: 1, n: 1, box: 'short' },
+    { t: 'box', id: id(), time: 1, n: 0, box: encodeKey(sodium, newBoxKeyPair(sodium).publicKey) }, { t: 'box', id: id(), time: 1, n: 1, box: 'short' },
+    // X25519 keys, as earlier pages announced them: refused.
+    { t: 'box', id: id(), time: 1, n: 1, box: encodeKey(sodium, sodium.crypto_box_keypair().publicKey) }, { ...j, box: encodeKey(sodium, sodium.crypto_box_keypair().publicKey) },
+    { ...j, namekey: encodeKey(sodium, sodium.crypto_box_keypair().publicKey) },
+    // A key one byte short or long.
+    { t: 'box', id: id(), time: 1, n: 1, box: encodeKey(sodium, newBoxKeyPair(sodium).publicKey.subarray(1)) },
+    { t: 'box', id: id(), time: 1, n: 1, box: encodeKey(sodium, new Uint8Array([...newBoxKeyPair(sodium).publicKey, 0])) },
+    { ...k, to: [{ slot: 1, n: 0, box: k.t === 'keys' ? k.to[0]!.box.slice(0, -1) : '' }] },
     Object.assign(Object.create({ polluted: true }), j), msg('hi'), { ...admit(person(0)) }, { ...admit(person(1)), key: 'short' },
   ]) {
     assert.ok(!validControl(bad), JSON.stringify(bad));
@@ -360,13 +415,13 @@ test('receiving keys rotate: deliveries sealed to a deleted key cannot be opened
   s.apply(0, ctl(a, join(a, 'Ada')));
   enter(s, a, b, 'Bob');
   // Bob announces receiving key 1; only Bob can, and numbers only go up.
-  const next = sodium.crypto_box_keypair();
+  const next = newBoxKeyPair(sodium);
   const announce = (n: number, pk: Uint8Array, by = b): ControlRecord => ({ t: 'box', id: id(), time: 1, n, box: encodeKey(sodium, pk) });
   assert.equal(s.apply(1, sealControl(sodium, key, ROOM, 1, a.sign.privateKey, announce(1, next.publicKey))), null, 'not signed by Bob');
   assert.equal(s.apply(1, ctl(b, announce(1, next.publicKey)))?.kind, 'box');
   assert.equal(s.members.get(1)!.boxN, 1);
   assert.deepEqual(s.members.get(1)!.boxKey, next.publicKey);
-  assert.equal(s.apply(1, ctl(b, announce(1, sodium.crypto_box_keypair().publicKey))), null, 'a number is used once');
+  assert.equal(s.apply(1, ctl(b, announce(1, newBoxKeyPair(sodium).publicKey))), null, 'a number is used once');
   // A delivery sealed to key 0, recorded by the server: once Bob has deleted key 0, it opens for nobody.
   const ada = newChain(sodium, 1);
   const recorded = ctl(a, keysFor(a, ada, b));
@@ -700,11 +755,22 @@ test('a member cannot pass off a chain key sealed by someone else as theirs', ()
 });
 
 test('low-order receiving keys are refused, so one member cannot stop everyone’s key deliveries', () => {
-  assert.ok(boxKeyOk(sodium, sodium.crypto_box_keypair().publicKey));
-  const zero = new Uint8Array(32);
+  const good = newBoxKeyPair(sodium).publicKey;
+  assert.ok(boxKeyOk(sodium, good));
+  // X-Wing keys whose X25519 half is a low-order point.
+  const withX = (x: Uint8Array) => {
+    const k = good.slice();
+    k.set(x, k.length - 32);
+    return k;
+  };
+  const zero = withX(new Uint8Array(32));
   const one = new Uint8Array(32);
   one[0] = 1;
-  for (const bad of [zero, one, new Uint8Array(31)]) assert.ok(!boxKeyOk(sodium, bad));
+  // ...or whose ML-KEM half has coefficients out of range (FIPS 203's check).
+  const badKem = good.slice();
+  badKem.fill(0xff, 0, 1184);
+  for (const bad of [zero, withX(one), badKem, good.subarray(1), new Uint8Array(32), sodium.crypto_box_keypair().publicKey]) assert.ok(!boxKeyOk(sodium, bad));
+  assert.throws(() => sealChainKey(sodium, sodium.randombytes_buf(32), badKem, { roomId: ROOM, slot: 0, gen: 1, index: 0 }, 1), 'nothing is sealed to it');
   const a = person(0);
   const b = person(1);
   const s = stateOf(a);
@@ -814,12 +880,12 @@ test('records made with our keys that this tab never posted mean another copy is
   assert.ok(!checkOuterSignature(sodium, a.sign.publicKey, ROOM, 1, sent), 'signed by Bob only');
   assert.ok(!checkOuterSignature(sodium, b.sign.publicKey, ROOM, 2, sent), 'for his place only');
   s.apply(1, sent);
-  s.apply(1, ours(ctl(b, { t: 'box', id: id(), time: 1, n: 1, box: encodeKey(sodium, sodium.crypto_box_keypair().publicKey) })));
+  s.apply(1, ours(ctl(b, { t: 'box', id: id(), time: 1, n: 1, box: encodeKey(sodium, newBoxKeyPair(sodium).publicKey) })));
   assert.equal(s.cloned, false, 'what we posted comes back');
   // Re-encrypting one of our records, which anyone with the room key can,
   // keeps its signature: no alarm.
-  const box2 = ours(ctl(b, { t: 'box', id: id(), time: 1, n: 2, box: encodeKey(sodium, sodium.crypto_box_keypair().publicKey) }));
-  const plain = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, box2.subarray(25), enc.encode(`nullbin room v1 ${ROOM} 1`), box2.subarray(1, 25), key);
+  const box2 = ours(ctl(b, { t: 'box', id: id(), time: 1, n: 2, box: encodeKey(sodium, newBoxKeyPair(sodium).publicKey) }));
+  const plain = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, box2.subarray(25), enc.encode(`nullbin room v2 ${ROOM} 1`), box2.subarray(1, 25), key);
   s.apply(1, sealRaw(plain, 1));
   assert.equal(s.cloned, false, 'one of our records, encrypted again');
   // The server can change a message's unauthenticated parts, but not sign
@@ -841,7 +907,7 @@ test('records made with our keys that this tab never posted mean another copy is
 test('a receiving key seen once cannot be rolled back, and deliveries to a long-replaced key are noticed', () => {
   const a = person(0);
   const b = person(1);
-  const k2 = sodium.crypto_box_keypair();
+  const k2 = newBoxKeyPair(sodium);
   // Ada's tab knew Bob's key 2; a history leaving out Bob's box records
   // still has her seal to it.
   const s = new RoomState(sodium, key, ROOM, { slot: 0, signPublic: a.sign.publicKey, boxes: new Map([[0, { publicKey: a.box.publicKey, secretKey: a.box.privateKey }]]) }, new Map(), {
@@ -852,19 +918,19 @@ test('a receiving key seen once cannot be rolled back, and deliveries to a long-
   s.apply(1, ctl(b, join(b, 'Bob')));
   assert.equal(s.members.get(1)!.boxN, 2);
   assert.deepEqual(s.members.get(1)!.boxKey, k2.publicKey);
-  assert.equal(s.apply(1, ctl(b, { t: 'box', id: id(), time: 1, n: 1, box: encodeKey(sodium, sodium.crypto_box_keypair().publicKey) })), null, 'an older number');
-  assert.equal(s.apply(1, ctl(b, { t: 'box', id: id(), time: 1, n: 2, box: encodeKey(sodium, sodium.crypto_box_keypair().publicKey) })), null);
+  assert.equal(s.apply(1, ctl(b, { t: 'box', id: id(), time: 1, n: 1, box: encodeKey(sodium, newBoxKeyPair(sodium).publicKey) })), null, 'an older number');
+  assert.equal(s.apply(1, ctl(b, { t: 'box', id: id(), time: 1, n: 2, box: encodeKey(sodium, newBoxKeyPair(sodium).publicKey) })), null);
   assert.deepEqual(s.members.get(1)!.boxKey, k2.publicKey, 'the first key under a number stays');
   // Both records are Bob's, signed: evidence against him, not a changed history.
   assert.equal(s.conflict, false, 'a member cannot end the room for everyone');
   assert.equal(s.forks.get(1), 'keys');
   // Bob's own tab: a delivery sealed to key 0 long after he replaced it.
-  const old = sodium.crypto_box_keypair();
+  const old = newBoxKeyPair(sodium);
   const t = new RoomState(sodium, key, ROOM, { slot: 1, signPublic: b.sign.publicKey, boxes: new Map([[0, { publicKey: old.publicKey, secretKey: old.privateKey }]]) });
   t.apply(0, ctl(a, join(a, 'Ada')));
   t.apply(1, ctl(b, { ...join(b, 'Bob'), box: encodeKey(sodium, old.publicKey) }));
   t.apply(0, ctl(a, admit(b)));
-  t.apply(1, ctl(b, { t: 'box', id: id(), time: 1_000, n: 1, box: encodeKey(sodium, sodium.crypto_box_keypair().publicKey) }));
+  t.apply(1, ctl(b, { t: 'box', id: id(), time: 1_000, n: 1, box: encodeKey(sodium, newBoxKeyPair(sodium).publicKey) }));
   const chain = newChain(sodium, 1);
   const late: ControlRecord = { t: 'keys', id: id(), time: 1_000 + 11 * 60_000, gen: 1, index: 0, commit: chainCommit(sodium, chain.ck, { roomId: ROOM, slot: 0, gen: 1, index: 0 }), to: [{ slot: 1, n: 0, box: sealChainKey(sodium, chain.ck, old.publicKey, { roomId: ROOM, slot: 0, gen: 1, index: 0 }, 1) }] };
   t.apply(0, ctl(a, late));
@@ -1317,7 +1383,7 @@ test('a delivery for us that will not open counts as being left out', () => {
   s.apply(0, ctl(a, join(a, 'Ada')));
   enter(s, a, b, 'Bob');
   enter(s, a, c, 'Cleo');
-  const junk = sodium.crypto_box_keypair();
+  const junk = newBoxKeyPair(sodium);
   for (const gen of [1, 2]) {
     const chain = newChain(sodium, gen);
     const place = { roomId: ROOM, slot: 0, gen, index: 0 };
@@ -1336,7 +1402,7 @@ test('a receiving-key number cannot jump far ahead and shut out the member’s o
   const s = stateOf(a);
   s.apply(0, ctl(a, join(a, 'Ada')));
   enter(s, a, b, 'Bob');
-  const boxRec = (n: number): ControlRecord => ({ t: 'box', id: id(), time: 1, n, box: encodeKey(sodium, sodium.crypto_box_keypair().publicKey) });
+  const boxRec = (n: number): ControlRecord => ({ t: 'box', id: id(), time: 1, n, box: encodeKey(sodium, newBoxKeyPair(sodium).publicKey) });
   assert.ok(!validControl(boxRec(MAX_BOX_N + 1)));
   assert.equal(s.apply(1, ctl(b, boxRec(65))), null, 'too far ahead');
   assert.equal(s.members.get(1)!.boxN, 0);
@@ -1468,7 +1534,7 @@ test('a joiner whose invite link was changed on the way finds out from the creat
 test('receiving-key pins survive a failed reconstruction and a second reload', () => {
   const a = person(0);
   const b = person(1);
-  const newest = sodium.crypto_box_keypair();
+  const newest = newBoxKeyPair(sodium);
   const identity = { slot: 0, signPublic: a.sign.publicKey, boxes: new Map([[0, { publicKey: a.box.publicKey, secretKey: a.box.privateKey }]]) };
   const known = new Map([[0, a.sign.publicKey], [1, b.sign.publicKey]]);
   const first = new RoomState(sodium, key, ROOM, identity, new Map(), { known, boxes: new Map([[1, { n: 2, key: newest.publicKey }]]) });
@@ -1491,7 +1557,7 @@ test('receiving-key pins survive a failed reconstruction and a second reload', (
 test('receiving-key snapshots include newer observed rotations', () => {
   const a = person(0);
   const b = person(1);
-  const newest = sodium.crypto_box_keypair();
+  const newest = newBoxKeyPair(sodium);
   const s = stateOf(a);
   s.apply(0, ctl(a, join(a, 'Ada')));
   enter(s, a, b, 'Bob');

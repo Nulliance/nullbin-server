@@ -668,7 +668,12 @@ test('a pasted image becomes an attachment, and is shown only when the reader as
   await r.context.close();
 });
 
-test('files that only claim to be images are never shown', async () => {
+test('files that only claim to be images are never shown', async (t) => {
+  // In combined mode, page and asset requests share the API's rate-limit
+  // buckets. Give this multi-paste scenario its own budget, as other
+  // read-heavy browser scenarios do.
+  await restartAPI();
+  t.after(() => restartAPI());
   const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>');
   const huge = makePng(1, 1);
   huge.writeUInt32BE(20_000, 16); // the header claims 20000 x 1 pixels

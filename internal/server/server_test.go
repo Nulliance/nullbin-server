@@ -163,6 +163,49 @@ func (e *testEnv) finalize(t testing.TB, c createResponse) int {
 	return resp.StatusCode
 }
 
+func TestUploadExpiryAnchor(t *testing.T) {
+	e := newEnv(t, nil)
+	for _, tc := range []struct {
+		name, option string
+		fromUpload   bool
+	}{
+		{"legacy", "", false},
+		{"last chunk", `,"expiry_from_upload":true`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"expires_in":300,"burn_after_reading":false,"total_size":200` + tc.option + "}"
+			resp, b := e.do(t, "POST", "/api/v1/pastes", []byte(body), jsonHdr)
+			var c createResponse
+			if resp.StatusCode != http.StatusCreated || json.Unmarshal(b, &c) != nil {
+				t.Fatalf("create: %d %s", resp.StatusCode, b)
+			}
+			if e.chunk(t, c, 0, blob(100)) != http.StatusNoContent {
+				t.Fatal("first chunk")
+			}
+			e.clock.add(10 * time.Second)
+			if e.chunk(t, c, 1, blob(100)) != http.StatusNoContent {
+				t.Fatal("last chunk")
+			}
+			start := e.clock.now()
+			e.clock.add(15 * time.Second)
+			if !tc.fromUpload {
+				start = e.clock.now()
+			}
+			resp, b = e.do(t, "POST", "/api/v1/pastes/"+c.ID+"/finalize", nil, map[string]string{UploadTokenHeader: c.UploadToken})
+			var finalized struct {
+				ExpiresAt time.Time `json:"expires_at"`
+			}
+			if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &finalized) != nil {
+				t.Fatalf("finalize: %d %s", resp.StatusCode, b)
+			}
+			want := start.Truncate(time.Second).Add(5 * time.Minute)
+			if !finalized.ExpiresAt.Equal(want) {
+				t.Fatalf("expires %v, want %v", finalized.ExpiresAt, want)
+			}
+		})
+	}
+}
+
 // publish uploads content in chunks of chunkSize and finalizes it.
 func (e *testEnv) publish(t testing.TB, content []byte, burn bool, chunkSize int) createResponse {
 	t.Helper()

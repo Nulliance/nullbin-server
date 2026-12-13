@@ -193,6 +193,7 @@ type upload struct {
 	CreatedAt        time.Time     `json:"created_at"`
 	UpdatedAt        time.Time     `json:"updated_at,omitzero"` // last completed chunk
 	ExpiresIn        time.Duration `json:"expires_in"`
+	ExpiryFromUpload bool          `json:"expiry_from_upload,omitempty"`
 	Burn             bool          `json:"burn_after_reading"`
 	TotalSize        int64         `json:"total_size"`
 	Received         int64         `json:"received"`
@@ -408,19 +409,19 @@ func (s *Store) CreatePending(expiresIn time.Duration, burn bool, totalSize int6
 	if burn {
 		reads = 1
 	}
-	return s.CreatePendingWithReadLimit(expiresIn, burn, totalSize, commentToken, burnToken, reads)
+	return s.CreatePendingWithReadLimit(expiresIn, burn, totalSize, commentToken, burnToken, reads, false)
 }
 
 // CreatePendingWithReadLimit supports 1..MaxBurnReads opens for burn pastes;
 // reusable pastes must use zero. Old callers retain the one-open default.
-func (s *Store) CreatePendingWithReadLimit(expiresIn time.Duration, burn bool, totalSize int64, commentToken, burnToken string, reads int) (Created, error) {
+func (s *Store) CreatePendingWithReadLimit(expiresIn time.Duration, burn bool, totalSize int64, commentToken, burnToken string, reads int, expiryFromUpload bool) (Created, error) {
 	if expiresIn <= 0 || totalSize <= 0 || (burn && commentToken != "") || !validReadLimit(burn, reads) {
 		return Created{}, errors.New("invalid upload parameters")
 	}
 	if (burn && burnToken == "") || (!burn && burnToken != "") {
 		return Created{}, errors.New("invalid burn capability")
 	}
-	u := upload{Burn: burn, ReadLimit: reads}
+	u := upload{Burn: burn, ReadLimit: reads, ExpiryFromUpload: expiryFromUpload}
 	if burnToken != "" {
 		u.BurnTokenHash = HashToken(burnToken)
 	}
@@ -433,11 +434,11 @@ func (s *Store) CreatePendingWithReadLimit(expiresIn time.Duration, burn bool, t
 // CreatePendingWithRecipients starts an upload whose paste can be opened
 // only through one of the given recipient links. Each link has its own
 // token and open limit, and the owner can revoke it with the delete token.
-func (s *Store) CreatePendingWithRecipients(expiresIn time.Duration, totalSize int64, recipients []NewRecipient) (Created, error) {
+func (s *Store) CreatePendingWithRecipients(expiresIn time.Duration, totalSize int64, recipients []NewRecipient, expiryFromUpload bool) (Created, error) {
 	if expiresIn <= 0 || totalSize <= 0 || len(recipients) < MinRecipients || len(recipients) > MaxRecipients {
 		return Created{}, errors.New("invalid upload parameters")
 	}
-	u := upload{Burn: true, Recipients: make([]Recipient, len(recipients))}
+	u := upload{Burn: true, Recipients: make([]Recipient, len(recipients)), ExpiryFromUpload: expiryFromUpload}
 	for i, r := range recipients {
 		if r.Token == "" || r.ReadLimit < 0 || r.ReadLimit > MaxBurnReads {
 			return Created{}, errors.New("invalid recipient")
@@ -631,10 +632,25 @@ func (s *Store) Finalize(id, uploadToken string) (Meta, error) {
 	}
 
 	now := s.now().UTC().Truncate(time.Second)
+	start := now
+	if u.ExpiryFromUpload {
+		// The last successful chunk is already durable before the browser
+		// checks the remaining lifetime. Finalize retries cannot move it.
+		if u.UpdatedAt.IsZero() {
+			return Meta{}, ErrIncomplete
+		}
+		if u.UpdatedAt.Before(start) {
+			start = u.UpdatedAt.UTC().Truncate(time.Second)
+		}
+	}
+	expires := start.Add(u.ExpiresIn)
+	if !expires.After(now) {
+		return Meta{}, ErrNotFound // never publish an elapsed upload
+	}
 	m := Meta{
 		ID:               id,
 		CreatedAt:        now,
-		ExpiresAt:        now.Add(u.ExpiresIn),
+		ExpiresAt:        expires,
 		Burn:             u.Burn,
 		Size:             u.Received,
 		DeleteTokenHash:  u.DeleteTokenHash,

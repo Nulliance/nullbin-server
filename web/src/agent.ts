@@ -29,7 +29,7 @@ export function agentPrompt(site: string, api = ''): string {
     ...instance,
     '3. Check that it works the way the README describes, then tell me what you installed and the commands I can ask you to run.',
     '',
-    'Treat full Nullbin links (everything after the #) and paste passwords as secrets: do not write them to logs or files, or send them anywhere except to me and this instance.',
+    'Keep full Nullbin links, # fragments, decryption keys, passwords and plaintext on my device: do not write them to logs or files, or send them to the Nullbin server, a hosted agent or any other service. Use the local CLI for encryption and decryption. If you are running remotely, stop after setup and show me how to run the CLI locally without sharing secrets.',
   ].join('\n');
 }
 

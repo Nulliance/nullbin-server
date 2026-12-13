@@ -2967,7 +2967,7 @@ function openChat(sodium: Sodium, id: string, session: Session): void {
           const up = await uploadRoomFile(sodium, fileToSend, expiry, () => ended, (frac) => {
             if (!ended) status.textContent = `Uploading encrypted file (${Math.round(frac * 100)}%)…`;
           }, () => {
-            // The lifetime starts now, at finalize: it must still end first.
+            // Conservatively recheck the full lifetime before each attempt.
             if (!fileExpiryChoices().includes(expiry)) throw new AttachTimeError(UPLOAD_TOO_SLOW);
           });
           if (ended) {

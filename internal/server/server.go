@@ -339,6 +339,7 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, body []byte
 
 type createRequest struct {
 	ExpiresIn        *int64 `json:"expires_in"`
+	ExpiryFromUpload bool   `json:"expiry_from_upload"`
 	BurnAfterReading *bool  `json:"burn_after_reading"`
 	TotalSize        *int64 `json:"total_size"`
 	// CommentToken, if present, enables a discussion. The browser derives
@@ -459,9 +460,9 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var c storage.Created
 	var err error
 	if recipients != nil {
-		c, err = s.cfg.Store.CreatePendingWithRecipients(expires, *req.TotalSize, recipients)
+		c, err = s.cfg.Store.CreatePendingWithRecipients(expires, *req.TotalSize, recipients, req.ExpiryFromUpload)
 	} else {
-		c, err = s.cfg.Store.CreatePendingWithReadLimit(expires, *req.BurnAfterReading, *req.TotalSize, commentToken, burnToken, reads)
+		c, err = s.cfg.Store.CreatePendingWithReadLimit(expires, *req.BurnAfterReading, *req.TotalSize, commentToken, burnToken, reads, req.ExpiryFromUpload)
 	}
 	if err != nil {
 		s.pending.cancel(ip)

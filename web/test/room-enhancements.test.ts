@@ -153,11 +153,18 @@ test('cleanChatFileName strips PUA/surrogates and caps UTF-16 length so validMes
 test('an upload whose lifetime no longer ends before the chat is never finalized', async () => {
   const sodium = await loadSodium();
   const calls: string[] = [];
+  let attempts = 0;
   const g = globalThis as { fetch: typeof fetch };
   const orig = g.fetch;
   g.fetch = (async (url: string, init: RequestInit) => {
     calls.push(`${init.method} ${url}`);
+    if (url.endsWith('/finalize') && ++attempts === 1) {
+      return new Response(null, { status: 503, headers: { 'Retry-After': '0.01' } });
+    }
     if (init.method === 'POST' && url === '/api/v1/pastes') {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      assert.deepEqual(Object.keys(body).sort(), ['burn_after_reading', 'expires_in', 'expiry_from_upload', 'total_size']);
+      assert.equal(body['expiry_from_upload'], true);
       return new Response(JSON.stringify({ id: 'a'.repeat(32), upload_token: 'A'.repeat(43), delete_token: 'B'.repeat(43) }), { status: 201, headers: { 'Content-Type': 'application/json' } });
     }
     if (init.method === 'PUT') return new Response(null, { status: 204 });
@@ -174,9 +181,10 @@ test('an upload whose lifetime no longer ends before the chat is never finalized
 
     // When the check passes, the upload is finalized as usual.
     calls.length = 0;
-    let checked = false;
-    await uploadRoomFile(sodium, new File([new Uint8Array(10)], 'y.bin'), 300, () => false, undefined, () => { checked = true; });
-    assert.ok(checked && calls.some((c) => c.endsWith('/finalize')));
+    let checks = 0;
+    await uploadRoomFile(sodium, new File([new Uint8Array(10)], 'y.bin'), 300, () => false, undefined, () => { checks++; });
+    assert.equal(attempts, 2);
+    assert.equal(checks, attempts);
   } finally {
     g.fetch = orig;
   }

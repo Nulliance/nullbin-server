@@ -2,7 +2,9 @@ package deploy
 
 import (
 	"os"
+	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -82,6 +84,10 @@ func TestInstallsCheckTheReleaseFirst(t *testing.T) {
 		body = body[:strings.Index(body, "\n      ;;\n")]
 		check := strings.Index(body, `check_release "$target"`)
 		checkout := strings.Index(body, `checkout --quiet --detach "refs/tags/$target"`)
+		gate := strings.Index(body, "check_version_change ")
+		if gate < 0 || gate > check {
+			t.Errorf("nullbin %s must check the version policy before verifying the release", strings.TrimSpace(cmd))
+		}
 		if check < 0 || checkout < 0 || check > checkout {
 			t.Errorf("nullbin %s must check the release before checking it out", strings.TrimSpace(strings.TrimSuffix(cmd, ")\n")))
 		}
@@ -91,6 +97,49 @@ func TestInstallsCheckTheReleaseFirst(t *testing.T) {
 		fn = fn[:strings.Index(fn, "\n  }\n")]
 		if !strings.Contains(fn, step) {
 			t.Errorf("check_release lost its %s step", step)
+		}
+	}
+}
+
+// Exercise the helper's decision in isolation: no Git, Docker, network or root.
+func TestVersionChangePolicy(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the server helper targets Linux")
+	}
+	b, err := os.ReadFile("nullbin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := strings.ReplaceAll(string(b), "\r\n", "\n")
+	start, end := strings.Index(code, "  stable_version() {"), strings.Index(code, "  check_release() {")
+	if start < 0 || end <= start {
+		t.Fatal("release policy not found")
+	}
+	policy := "set -euo pipefail\ndie() { exit 2; }\n" + code[start:end] + `check_version_change "$@"`
+	for _, tc := range []struct {
+		current, target, mode string
+		allow                 bool
+	}{
+		{"", "v0.5.5", "install", true},
+		{"", "v0.5.4", "install", false},
+		{"v0.8.2", "v0.10.0", "update", true},
+		{"v0.8.2", "v0.8.2", "update", true},
+		{"v0.8.2", "v0.8.1", "update", false},
+		{"v0.8.2", "v0.8.1", "--rollback", true},
+		{"v0.8.2", "v0.8.1", "--rollback-unsigned", false},
+		{"v0.8.2", "v0.5.4", "update", false},
+		{"v0.8.2", "v0.5.4", "--rollback", false},
+		{"v0.8.2", "v0.5.4", "--rollback-unsigned", true},
+		{"v0.5.3", "v0.5.4", "update", false},
+		{"v0.5.3", "v0.8.2", "update", true},
+		{"unknown", "v0.8.2", "update", false},
+		{"v0.8.2", "v0.9.0", "--rollback", false},
+		{"v0.8.2", "v0.08.1", "update", false},
+	} {
+		cmd := exec.Command("bash", "-c", policy, "policy", tc.current, tc.target, tc.mode)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != tc.allow || (err != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 2)) {
+			t.Errorf("%s %s -> %s: expected allow=%v, got %v: %s", tc.mode, tc.current, tc.target, tc.allow, err, out)
 		}
 	}
 }

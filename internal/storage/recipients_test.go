@@ -18,7 +18,7 @@ func publishRecipients(t *testing.T, s *Store, limits ...int) (Created, []string
 		tokens[i] = NewToken()
 		recipients[i] = NewRecipient{Token: tokens[i], ReadLimit: l}
 	}
-	c, err := s.CreatePendingWithRecipients(time.Hour, int64(len(testContent)), recipients)
+	c, err := s.CreatePendingWithRecipients(time.Hour, int64(len(testContent)), recipients, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,11 +205,11 @@ func TestRecipientCreationIsValidated(t *testing.T) {
 		"negative":     {tok(), {Token: NewToken(), ReadLimit: -1}},
 		"over the max": {tok(), {Token: NewToken(), ReadLimit: MaxBurnReads + 1}},
 	} {
-		if _, err := s.CreatePendingWithRecipients(time.Hour, 100, rs); err == nil {
+		if _, err := s.CreatePendingWithRecipients(time.Hour, 100, rs, false); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, err := s.CreatePendingWithRecipients(time.Hour, 100, many[:MaxRecipients]); err != nil {
+	if _, err := s.CreatePendingWithRecipients(time.Hour, 100, many[:MaxRecipients], false); err != nil {
 		t.Errorf("the maximum: %v", err)
 	}
 }

@@ -150,9 +150,9 @@ reactions, edits and key changes all count). Keys take more of them the
 more people join: a room of 5 keeps roughly 900 for messages, a full room
 of 20 roughly 400 to 500. You can also attach encrypted files or images
 in chat: each file is uploaded as an encrypted paste stored on disk until
-it expires, after a lifetime you pick that always ends before the chat
-does (attaching is refused in a chat's last few minutes), and its link and
-key travel only inside
+it expires. Pick a lifetime that fits before the chat's scheduled end.
+Closing the chat early can leave encrypted files on disk until they expire.
+The file link and key travel only inside
 the encrypted chat message. Files are never fetched automatically; click
 **Save file** or **Show image** to decrypt them.
 
@@ -470,12 +470,15 @@ Always update the server first.
 main branch, and refuses if files in `~/nullbin` were changed or added
 (other than your settings), because they would be built in. Releases from
 v0.5.5 onward must also carry a Sigstore signature from this repository's
-Release workflow. The first update downloads a pinned Gitsign verifier once;
-older releases remain available for rollback.
+Release workflow. The first update downloads a pinned Gitsign verifier once.
+New installations and ordinary updates require a signed release. An update
+never selects an earlier version automatically.
 
-**To go back to an earlier release**, give its version:
-`sudo ./nullbin update v1.2.2`. Check that release's notes first; a release
-that changes how pastes are stored will say whether going back is safe.
+**To go back to an earlier release**, name it explicitly:
+`sudo ./nullbin update --rollback v1.2.2`. Check its storage compatibility
+and security fixes first. Releases before v0.5.5 cannot be signature-verified
+and require the separate `--rollback-unsigned` flag instead of `--rollback`.
+The older release's own update policy takes effect after checkout.
 
 ### Remove a reported paste
 
@@ -715,7 +718,7 @@ For the full analysis, see the [threat model](THREAT_MODEL.md).
 | Cryptography | `libsodium-wrappers-sumo` 0.8.4 with bundled WebAssembly, running in the browser. No CDN or outside service. |
 | Backend | Go 1.25 or later, standard library only: no third-party Go modules, database or accounts. |
 | Storage | Ciphertext and JSON metadata on local disk. One API process per data directory. Files use mode `0600`, directories `0700`. |
-| Deployment | The API and the Caddy HTTPS proxy run from distroless images (no shell, tools or package manager) as non-root users, with read-only root filesystems, no added capabilities and process limits; only their data volumes are writable. The API has no internet access. Caddy serves HTTP/1.1 and HTTP/2, without HTTP/3. Linux is the supported production platform. |
+| Deployment | The API and the Caddy HTTPS proxy run from distroless images (no shell, tools or package manager) as non-root users, with read-only root filesystems, no added capabilities and process limits; only their data volumes are writable. The API has no internet access. Caddy serves HTTP/1.1 and HTTP/2, without HTTP/3. Both layouts compile it from the separate lock in `deploy/proxy` using the API’s pinned Go toolchain. The first build needs extra time and disk for Go dependencies. Linux is the supported production platform. |
 | Browser | JavaScript and WebAssembly; HTTPS in production. Clipboard access and streaming file saves are optional. |
 | HTTP security | Strict Content Security Policy with Trusted Types (the browser refuses HTML-injection APIs), Subresource Integrity, `no-referrer`, `nosniff`, COOP and CORP `same-origin`, and COEP `require-corp` (isolating the page from side-channel memory reads). The API's CORS allows only the configured website, without cookies or credentials. |
 | Distribution | Pinned dependencies, reproducible builds, and a checksum list with each release. Nothing prebuilt is published. See **Verify a build** below and the [third-party notices](THIRD_PARTY_NOTICES). |
@@ -953,6 +956,10 @@ rate limited):
 ```
 
 - `expires_in`: seconds; one of `300`, `1800`, `3600`, `10800`, `43200`, `86400`, `259200`, `604800`, `2592000`.
+- `expiry_from_upload` (optional): if true, measure the lifetime from the last
+  completed chunk instead of publication. Publication never extends it. All
+  browser uploads use this, not just chat files. Update the API before the
+  website; older servers reject this field. Existing clients can omit it.
 - `total_size`: the exact ciphertext size, from 67 bytes to the maximum.
 - `max_reads` (optional, burn only): 1 to 1000, default 1.
 - `comment_token` (optional, not with burn): 43 base64url characters;

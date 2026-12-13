@@ -32,10 +32,13 @@ ARG SITE_ORIGIN=
 ARG VERSION
 RUN NULLBIN_VERSION="$VERSION" NULLBIN_API_ORIGIN="$API_ORIGIN" NULLBIN_SITE_ORIGIN="$SITE_ORIGIN" npm run build
 
-# --- server binary ----------------------------------------------------------
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS go-base
-WORKDIR /src
+# Shared pinned Go compiler for the API and both HTTPS deployments.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS go-toolchain
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
+
+# --- server binary ----------------------------------------------------------
+FROM go-toolchain AS go-base
+WORKDIR /src
 COPY go.mod ./
 COPY cmd ./cmd
 COPY internal ./internal
@@ -73,10 +76,18 @@ FROM scratch AS backend-artifacts
 COPY --from=api-build /out/nullbin /nullbin
 
 # --- HTTPS proxy -------------------------------------------------------------
-# Caddy is one static binary. Run it without the Alpine userland it ships in
-# (no shell, tools or package manager) and as a non-root user, like the API.
-FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS caddy-dist
-RUN mkdir -m 0700 -p /state/data /state/config
+# Build Caddy from its own locked module. A proxy build may neither switch
+# compilers nor add dependency checksums. Limit parallelism on small hosts.
+FROM go-toolchain AS caddy-dist
+WORKDIR /src/proxy
+COPY deploy/proxy/go.mod deploy/proxy/go.sum deploy/proxy/main.go ./
+ARG TARGETOS
+ARG TARGETARCH
+RUN mkdir -m 0700 -p /state/data /state/config && \
+    sha256sum go.mod go.sum > /tmp/inputs && \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -p 2 -trimpath -buildvcs=false \
+      -ldflags="-s -w -buildid=" -o /usr/bin/caddy . && \
+    sha256sum -c /tmp/inputs
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS proxy
 LABEL org.opencontainers.image.title=nullbin
@@ -109,6 +120,12 @@ EXPOSE 8080
 VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/nullbin", "healthcheck"]
 ENTRYPOINT ["/nullbin"]
+
+# CI inspects exactly what each Compose layout would run, without emulation.
+FROM scratch AS runtime-binaries
+COPY --from=backend /nullbin /nullbin
+COPY --from=proxy /usr/bin/caddy /proxy/caddy
+COPY --from=frontend /usr/bin/caddy /frontend/caddy
 
 # --- runtime image (default target) ----------------------------------------
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5

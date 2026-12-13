@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Inspect the outputs from Dockerfile's runtime-binaries stage, without
+# executing target binaries (the second architecture may not be native).
+set -euo pipefail
+out=${1:?runtime directory}
+arch=${2:?target architecture}
+version=${3:?Go version}
+caddy=$(awk '$1 == "require" && $2 == "github.com/caddyserver/caddy/v2" { print $3 }' deploy/proxy/go.mod)
+test -n "$caddy"
+cmp "$out/proxy/caddy" "$out/frontend/caddy"
+for file in "$out/nullbin" "$out/proxy/caddy"; do
+  echo "Checking $file"
+  info=$(go version -m "$file")
+  grep -Fx -- "$file: go$version" <<< "$info"
+  grep -Fx -- $'\tbuild\tGOOS=linux' <<< "$info"
+  grep -Fx -- $'\tbuild\tGOARCH='"$arch" <<< "$info"
+  grep -Fx -- $'\tbuild\tCGO_ENABLED=0' <<< "$info"
+  if [[ $file == "$out/proxy/caddy" ]]; then
+    grep -F -- $'\tdep\tgithub.com/caddyserver/caddy/v2\t'"$caddy"$'\t' <<< "$info"
+  else
+    grep -Fx -- $'\tpath\tgithub.com/Nulliance/nullbin-server/cmd/nullbin' <<< "$info"
+  fi
+  govulncheck -mode=binary "$file"
+done

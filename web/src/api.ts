@@ -123,7 +123,9 @@ export interface RecipientRequest {
  * then be opened only through one of them.
  */
 export async function createPaste(expiresIn: number, burn: boolean, totalSize: number, commentToken: string | null, burnToken: string | null = null, maxReads = 1, recipients: readonly RecipientRequest[] | null = null): Promise<Created> {
-  const body: Record<string, unknown> = { expires_in: expiresIn, burn_after_reading: burn || recipients !== null, total_size: totalSize };
+  // Identical for every browser upload. No room ID, scheduled end or
+  // attachment marker goes to the paste service.
+  const body: Record<string, unknown> = { expires_in: expiresIn, expiry_from_upload: true, burn_after_reading: burn || recipients !== null, total_size: totalSize };
   if (recipients !== null) {
     body['recipients'] = recipients.map((r) => (r.maxReads === null ? { token: r.token } : { token: r.token, max_reads: r.maxReads }));
   } else {
@@ -186,9 +188,10 @@ export async function putChunk(id: string, n: number, uploadToken: string, data:
  * Publishes a finished upload. A busy or rate-limited server is retried,
  * honouring Retry-After: giving up would throw away the whole upload.
  */
-export async function finalizePaste(id: string, uploadToken: string): Promise<Date | null> {
+export async function finalizePaste(id: string, uploadToken: string, beforeAttempt?: () => void): Promise<Date | null> {
   let resp: Response;
   for (let attempt = 0; ; attempt++) {
+    beforeAttempt?.();
     resp = await fetch(apiURL(`/api/v1/pastes/${id}/finalize`), {
       ...base, signal: AbortSignal.timeout(REQUEST_MS),
       method: 'POST',

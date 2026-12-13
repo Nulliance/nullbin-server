@@ -25,4 +25,7 @@ test('the prompt keeps install steps to the README and the agent careful with wh
   assert.ok(p.includes('verify checksums or signatures'));
   assert.ok(p.includes('ask me before running anything that needs admin rights'));
   assert.ok(p.includes('do not write them to logs or files'));
+  assert.ok(p.includes('full Nullbin links, # fragments, decryption keys, passwords and plaintext on my device'));
+  assert.ok(p.includes('or send them to the Nullbin server'));
+  assert.ok(p.includes('running remotely, stop after setup'));
 });

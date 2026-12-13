@@ -2,8 +2,8 @@
 //
 // Rooms stay strictly in memory and text-only on the server. When a member
 // attaches a file, it is encrypted in the browser as a standard v2 paste
-// (XChaCha20-Poly1305 secretstream + Padme padding, no burn, expiring with
-// the room), and its paste ID + 256-bit key travel inside the member's
+// (XChaCha20-Poly1305 secretstream + Padme padding, no burn, expiring before
+// the room’s scheduled end), and its paste ID + 256-bit key travel inside the member's
 // end-to-end encrypted, signed chat message.
 //
 // Security invariants:
@@ -30,7 +30,7 @@ interface SaveFilePickerWindow {
 /** Valid paste expiry choices (seconds), matching the server's allowedExpiry up to 1 week (room max). */
 const PASTE_EXPIRIES = [300, 1800, 3600, 10800, 43200, 86400, 259200, 604800];
 
-/** Slack so request latency and clock drift never let a file outlive its chat. */
+/** Margin for latency and small clock differences. */
 const EXPIRY_MARGIN_SECONDS = 60;
 
 /**
@@ -80,10 +80,9 @@ export async function uploadRoomFile(
   isCancelled: () => boolean = () => false,
   onProgress?: (fraction: number) => void,
   /**
-   * Runs just before the upload is finalized, and may throw to stop it. The
-   * server starts the paste's lifetime at finalize, not at create, so a slow
-   * upload must be checked again here: an unfinalized upload is never
-   * published and the server drops it within PendingTTL.
+   * May stop any finalize attempt, including retries. The server anchors
+   * expiry to the last completed chunk; finalization cannot push it later.
+   * Unpublished data is swept under the ordinary pending-upload policy.
    */
   beforeFinalize?: () => void,
 ): Promise<UploadedRoomFile> {
@@ -106,9 +105,10 @@ export async function uploadRoomFile(
       sent += chunk.byteLength;
       onProgress?.(prepared.totalSize > 0 ? Math.min(1, sent / prepared.totalSize) : 1);
     }
-    if (isCancelled()) throw new PasteError('cancelled', 'Cancelled.');
-    beforeFinalize?.();
-    await finalizePaste(id, created.uploadToken);
+    await finalizePaste(id, created.uploadToken, () => {
+      if (isCancelled()) throw new PasteError('cancelled', 'Cancelled.');
+      beforeFinalize?.();
+    });
     if (isCancelled()) {
       void deletePaste(id, deleteToken).catch(() => {});
       throw new PasteError('cancelled', 'Cancelled.');

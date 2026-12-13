@@ -14,7 +14,11 @@
 #   sudo ./nullbin install v1.2.3   ... or a specific one
 #   sudo ./nullbin start            build and start the installed release
 #   sudo ./nullbin update           update to the latest release
-#   sudo ./nullbin update v1.2.3    switch to a specific release (or back to one)
+#   sudo ./nullbin update v1.2.3    install this or a newer signed release
+#   sudo ./nullbin update --rollback v1.2.2
+#                                   return to an earlier signed release
+#   sudo ./nullbin update --rollback-unsigned v0.5.4
+#                                   explicitly allow a legacy unsigned rollback
 #   sudo ./nullbin status           installed version and container status
 #   sudo ./nullbin stats            how many pastes, storage and disk space used
 #   sudo ./nullbin logs             recent logs
@@ -310,7 +314,7 @@ main() {
   # the build copies (except the build's own output).
   local_changes() {
     g status --porcelain --untracked-files=all
-    g ls-files --others --ignored --exclude-standard -- cmd internal web Dockerfile go.mod \
+    g ls-files --others --ignored --exclude-standard -- cmd internal web deploy/proxy Dockerfile go.mod \
       package.json package-lock.json tsconfig.json .npmrc |
       grep -v -E '^(internal/assets/dist/|web/dist/|web/generated/)' | sed 's/^/!! /' || true
   }
@@ -504,6 +508,38 @@ $changes" >&2
       "$tag" ||
       die "$tag does not have a valid signature from $slug's Release workflow"
   }
+  # Only canonical stable releases are comparable. Fail closed if the
+  # installed checkout cannot be identified, or ordering is unavailable.
+  stable_version() {
+    [[ $1 =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]
+  }
+  older_than() {
+    local first
+    first=$(printf '%s\n' "$1" "$2" | LC_ALL=C sort -V | head -n 1) ||
+      die "could not compare release versions"
+    [[ $1 != "$2" && $first == "$1" ]]
+  }
+  check_version_change() {
+    local current=$1 target=$2 mode=$3
+    stable_version "$target" || die "not a release version: $target (expected something like v1.2.3)"
+    if [[ $mode == install ]]; then
+      if older_than "$target" v0.5.5; then die "new installations require a signed release (v0.5.5 or newer)"; fi
+      return 0
+    fi
+    stable_version "$current" || die "cannot identify the installed release ($current); use a clean release checkout"
+    if older_than "$target" "$current"; then
+      if older_than "$target" v0.5.5; then
+        [[ $mode == --rollback-unsigned ]] || die "this release predates signatures; intentional rollback requires update --rollback-unsigned $target"
+        echo "Warning: $target predates release signatures and may lack security fixes." >&2
+      else
+        [[ $mode == --rollback ]] || die "refusing to downgrade $current to $target; intentional rollback requires update --rollback $target"
+      fi
+    else
+      [[ $mode == update ]] || die "rollback requires an earlier release than $current"
+      if older_than "$target" v0.5.5; then die "updates require a signed release (v0.5.5 or newer)"; fi
+    fi
+  }
+
   # Checks that target is a release Nullbin published: a tag on the main
   # branch, published on GitHub, and signed by the Release workflow. Run it
   # from code already trusted (a clone of main, or an installed release),
@@ -525,9 +561,9 @@ $changes" >&2
       404) die "$target is not a published release. See the Releases page on GitHub." ;;
       *) die "could not confirm with GitHub that $target is a published release, so nothing was changed. Check that this server can reach api.github.com, then try again in a few minutes." ;;
     esac
-    # Releases before v0.5.5 predate signed-tag enforcement. Keep them
-    # available for rollback; every later stable release must verify.
-    if [[ $(printf '%s\n' "$target" "v0.5.5" | sort -V | head -n 1) == "v0.5.5" ]]; then
+    # Only check_version_change's explicit legacy rollback can reach
+    # this point with an unsigned release. Never waive a required signature.
+    if ! older_than "$target" v0.5.5; then
       verify_release_tag "$target"
     fi
   }
@@ -546,7 +582,7 @@ $changes" >&2
         target=$(latest_release || true)
         [[ -n $target ]] || die "could not look up the latest release. Check that this server can reach github.com, or give a version from the Releases page: sudo ./nullbin install v1.2.3"
       fi
-      [[ $target =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]] || die "not a release version: $target (expected something like v1.2.3)"
+      check_version_change "" "$target" install
       check_release "$target"
       changes=$(local_changes)
       [[ -z $changes ]] || die "the checkout has files that did not come with Nullbin, which would be built in:
@@ -628,15 +664,21 @@ Start again from a new clone."
       ;;
     update)
       layout
-      local target current changes
+      local target current changes mode=update
       current=$(installed)
-      if [[ $# -ge 1 ]]; then
+      if [[ ${1:-} == --rollback || ${1:-} == --rollback-unsigned ]]; then
+        mode=$1
+        shift
+        [[ $# -eq 1 ]] || die "usage: sudo ./nullbin update $mode v1.2.3"
+      fi
+      [[ $# -le 1 ]] || die "usage: sudo ./nullbin update [v1.2.3]"
+      if [[ $# -eq 1 ]]; then
         target=$1
       else
         target=$(latest_release || true)
         [[ -n $target ]] || die "could not look up the latest release. Check that this server can reach github.com, or give a version from the Releases page: sudo ./nullbin update v1.2.3"
       fi
-      [[ $target =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]] || die "not a release version: $target (expected something like v1.2.3)"
+      check_version_change "$current" "$target" "$mode"
       echo "Installed: $current"
       echo "Target:    $target"
       # Only a published release from the main branch is installed, never a

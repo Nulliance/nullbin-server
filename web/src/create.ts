@@ -409,10 +409,10 @@ async function createAndUpload(progress: Progress, o: CreateOptions): Promise<st
       sent += chunk.length;
     }
     progress.set(1, 'Finishing…');
-    await finalizePaste(created.id, created.uploadToken);
-    // The countdown starts from the expiry just chosen, not from the
-    // server's time, so a wrong computer clock does not skew it.
+    // Start at the last chunk acknowledgement, not after finalization
+    // retries. Use elapsed time so clock differences do not skew the timer.
     deadline = Date.now() + o.expiresIn * 1000;
+    await finalizePaste(created.id, created.uploadToken);
     expires = new Date(deadline);
 
     // --- Result ---

@@ -12,7 +12,7 @@ import (
 
 func publishLimited(t *testing.T, s *Store, reads int) Created {
 	t.Helper()
-	c, err := s.CreatePendingWithReadLimit(time.Hour, true, int64(len(testContent)), "", testBurnToken, reads)
+	c, err := s.CreatePendingWithReadLimit(time.Hour, true, int64(len(testContent)), "", testBurnToken, reads, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,11 +163,11 @@ func TestExhaustedReadsStayUnavailableAfterRestartAndAreSwept(t *testing.T) {
 func TestLimitedReadValidationAndCorruptionFailClosed(t *testing.T) {
 	s, _, _ := newTestStore(t)
 	for _, limit := range []int{-1, 0, MaxBurnReads + 1} {
-		if _, err := s.CreatePendingWithReadLimit(time.Hour, true, 100, "", testBurnToken, limit); err == nil {
+		if _, err := s.CreatePendingWithReadLimit(time.Hour, true, 100, "", testBurnToken, limit, false); err == nil {
 			t.Fatalf("accepted limit %d", limit)
 		}
 	}
-	if _, err := s.CreatePendingWithReadLimit(time.Hour, false, 100, "", "", 2); err == nil {
+	if _, err := s.CreatePendingWithReadLimit(time.Hour, false, 100, "", "", 2, false); err == nil {
 		t.Fatal("reusable paste accepted a read limit")
 	}
 	c := publishLimited(t, s, 3)

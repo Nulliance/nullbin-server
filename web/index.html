@@ -517,7 +517,7 @@
               <span id="room-attach-name" class="nb-chat-context-title"></span>
               <span id="room-attach-meta" class="nb-chat-context-quote"></span>
             </div>
-            <label class="nb-chat-attach-expiry" title="How long the encrypted file stays on the server. It always expires before this chat ends."><span class="visually-hidden">File expires in</span><select id="room-attach-expiry" class="form-select"></select></label>
+            <label class="nb-chat-attach-expiry" title="The encrypted file is set to expire before the scheduled end. If the chat closes early, the file may remain until it expires."><span class="visually-hidden">File expires in</span><select id="room-attach-expiry" class="form-select"></select></label>
             <button id="room-attach-clear" type="button" class="nb-chat-tool" aria-label="Remove attachment"><svg class="nb-i" aria-hidden="true"><use href="#i-x"/></svg></button>
           </div>
           <form id="room-composer" class="nb-chat-composer" novalidate>
@@ -566,7 +566,7 @@
       <p class="nb-room-lede">Copy this prompt into your coding agent. It points the agent at the nullbin-cli README (<code>github.com/Nulliance/nullbin-cli</code>) for install steps and sets it up for this Nullbin instance, the one you’re on now.</p>
       <pre id="agent-prompt" class="nb-agent-prompt" tabindex="0" aria-label="Prompt for your agent"></pre>
       <button id="agent-copy" type="button" class="btn nb-btn-primary nb-copy-btn"><svg class="nb-i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy prompt</span></button>
-      <p class="nb-meta nb-agent-note">Encryption happens on your machine, in the CLI, just as it does in your browser here. Anyone or anything that sees a full link can read the paste, your agent included.</p>
+      <p class="nb-meta nb-agent-note">Encryption happens wherever the CLI runs. Keep full links, keys, passwords and plaintext on your own device. Don’t paste them into a hosted agent or its chat history.</p>
     </div>
   </section>
 

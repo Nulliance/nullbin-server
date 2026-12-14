@@ -29,7 +29,7 @@ import { PasteError } from './format.ts';
 import { encodeKeyFragment, encodeTokenFragment } from './link.ts';
 import { MAX_FILES, archiveName, zipFiles } from './zip.ts';
 import { loadSodium } from './sodium.ts';
-import { initShareActions } from './share.ts';
+import { closeShareDialog, initShareActions } from './share.ts';
 
 /** Shortest password accepted. The link key does the heavy lifting; this keeps the second factor meaningful. */
 export const MIN_PASSWORD_LENGTH = 8;
@@ -95,6 +95,33 @@ export function initCreate(draft?: { text: string; file: File | null }): void {
   // --- File attachments: button or drag and drop. Several files are sent
   // as one zip archive (zip.ts). ---
   let files: File[] = [];
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const cloned = draft !== undefined;
+  const clear = () => {
+    password.value = '';
+    // Clone explicitly copies content into a new draft. Preserve that
+    // unsent copy on Back as before, but not a newly entered password.
+    if (cloned && !el('create').hidden && form.getAttribute('aria-busy') !== 'true') {
+      concealPassword(revealButton, password);
+      syncCopy();
+      return;
+    }
+    lifetime.abort();
+    text.value = fileInput.value = '';
+    files = [];
+    el<HTMLInputElement>('delete-link').value = '';
+    el('result-email').removeAttribute('href');
+    for (const id of ['file-list', 'share-server', 'share-key', 'recipient-list', 'result-chips', 'announce']) {
+      el(id).replaceChildren();
+    }
+    closeShareDialog();
+  };
+  window.addEventListener('pagehide', clear);
+  // The shared home/chat page already reloads a cleared history entry.
+  if (cloned) window.addEventListener('pageshow', (event) => {
+    if (signal.aborted && event.persisted) window.location.reload();
+  });
   const renderFiles = () => {
     fileList.replaceChildren(...files.map((f, i) => {
       const li = document.createElement('li');
@@ -114,7 +141,7 @@ export function initCreate(draft?: { text: string; file: File | null }): void {
       remove.addEventListener('click', () => {
         files = files.filter((_, j) => j !== i);
         renderFiles();
-        announce(`Removed ${f.name}.`);
+        announce(`Removed ${f.name}.`, signal);
         (fileList.querySelector<HTMLButtonElement>('.nb-chip-x') ?? fileInput).focus();
       });
       li.append(icon('file'), name, size, remove);
@@ -124,6 +151,7 @@ export function initCreate(draft?: { text: string; file: File | null }): void {
     el('attach-label').textContent = files.length > 0 ? 'Add files' : 'Attach files';
   };
   const addFiles = (added: Iterable<File>) => {
+    if (signal.aborted) return;
     const list = [...added];
     if (list.length === 0) return;
     if (files.length + list.length > MAX_FILES) {
@@ -133,7 +161,7 @@ export function initCreate(draft?: { text: string; file: File | null }): void {
     clearError();
     files = [...files, ...list];
     renderFiles();
-    announce(list.length === 1 ? `Attached ${list[0]!.name}.` : `Attached ${list.length} files.`);
+    announce(list.length === 1 ? `Attached ${list[0]!.name}.` : `Attached ${list.length} files.`, signal);
   };
   fileInput.addEventListener('change', () => {
     addFiles(fileInput.files ?? []);
@@ -255,7 +283,7 @@ export function initCreate(draft?: { text: string; file: File | null }): void {
     password.value = generatePassword();
     password.dispatchEvent(new Event('input'));
     if (password.type !== 'text') revealButton.click();
-    announce('Generated a 20-character password. Copy it and send it separately from the link.');
+    announce('Generated a 20-character password. Copy it and send it separately from the link.', signal);
   });
   const copyPassword = el<HTMLButtonElement>('password-copy');
   bindCopy(copyPassword, () => password.value, 'Password copied', password, 'The password is selected');
@@ -274,7 +302,7 @@ export function initCreate(draft?: { text: string; file: File | null }): void {
 
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    if (form.getAttribute('aria-busy') === 'true') return;
+    if (signal.aborted || form.getAttribute('aria-busy') === 'true') return;
     clearError();
     if (text.value.trim() === '' && files.length === 0) {
       showError('Add some text or attach a file first.');
@@ -314,7 +342,8 @@ export function initCreate(draft?: { text: string; file: File | null }): void {
         maxReads: burn.checked ? Number(burnReads.value) : 1,
         discussion: discussion.checked,
         recipients: recipients.checked ? Number(recipientsCount.value) : 0,
-      });
+      }, signal);
+      if (signal.aborted) return;
       // Do not leave plaintext or the password lying around in the form.
       text.value = '';
       password.value = '';
@@ -331,8 +360,9 @@ export function initCreate(draft?: { text: string; file: File | null }): void {
         status.classList.remove('nb-tone-ok');
         status.textContent = 'Your separate links are ready. Copy each one and send it to one person.';
       } else {
-        initShareActions('result', share);
+        initShareActions('result', share, true, signal);
         const copied = await copyText(share);
+        if (signal.aborted) return;
         status.classList.toggle('nb-tone-ok', copied);
         status.textContent = copied
           ? 'Share link automatically copied to clipboard.'
@@ -341,6 +371,7 @@ export function initCreate(draft?: { text: string; file: File | null }): void {
       }
       show(status);
     } catch (e) {
+      if (signal.aborted) return;
       show(el('create-progress'), false);
       showError(describe(e));
     } finally {
@@ -365,7 +396,7 @@ interface CreateOptions {
 }
 
 /** Creates the paste. Returns its share link, or null when it has separate links (shown on the page). */
-async function createAndUpload(progress: Progress, o: CreateOptions): Promise<string | null> {
+async function createAndUpload(progress: Progress, o: CreateOptions, signal: AbortSignal): Promise<string | null> {
   // One file is attached as it is; several travel as one zip archive.
   let file: Blob | null = o.files[0] ?? null;
   let filename = o.files[0]?.name ?? null;
@@ -379,6 +410,8 @@ async function createAndUpload(progress: Progress, o: CreateOptions): Promise<st
   progress.set(0, o.password ? 'Deriving a key from the password…' : 'Encrypting…');
   const sodium = await loadSodium();
   await nextFrame(); // let the status paint; Argon2id blocks the page briefly
+  const checkActive = () => signal.throwIfAborted();
+  checkActive();
   const prepared = preparePaste(sodium, {
     text: o.text,
     file,
@@ -395,24 +428,28 @@ async function createAndUpload(progress: Progress, o: CreateOptions): Promise<st
   let share: string | null = null;
   let deadline = 0;
   let expires = new Date();
-  // The link key and every link's secret are wiped however this ends.
+  // Wipe keys immediately on departure even if a retry timer is suspended.
+  signal.addEventListener('abort', prepared.dispose, { once: true });
   try {
     created = separate
       ? await createPaste(o.expiresIn, true, prepared.totalSize, null, null, 1, prepared.recipientTokens.map((token) => ({ token, maxReads: o.burn ? o.maxReads : null })))
       : await createPaste(o.expiresIn, o.burn, prepared.totalSize, prepared.commentToken, o.burn ? prepared.burnToken : null, o.maxReads);
+    checkActive();
     let sent = 0;
     let n = 0;
     for await (const chunk of rechunk(prepared.chunks(), UPLOAD_CHUNK)) {
       const pct = Math.floor((sent / prepared.totalSize) * 100);
       progress.set(sent / prepared.totalSize, `Encrypting and uploading · ${pct}% of ${formatBytes(prepared.totalSize)}`);
-      await putChunk(created.id, n++, created.uploadToken, chunk);
+      await putChunk(created.id, n++, created.uploadToken, chunk, checkActive);
+      checkActive();
       sent += chunk.length;
     }
     progress.set(1, 'Finishing…');
     // Start at the last chunk acknowledgement, not after finalization
     // retries. Use elapsed time so clock differences do not skew the timer.
     deadline = Date.now() + o.expiresIn * 1000;
-    await finalizePaste(created.id, created.uploadToken);
+    await finalizePaste(created.id, created.uploadToken, checkActive);
+    checkActive();
     expires = new Date(deadline);
 
     // --- Result ---
@@ -433,8 +470,8 @@ async function createAndUpload(progress: Progress, o: CreateOptions): Promise<st
       share = server + key;
     }
   } finally {
-    for (const secret of prepared.recipientSecrets) sodium.memzero(secret);
-    sodium.memzero(prepared.fragmentKey);
+    signal.removeEventListener('abort', prepared.dispose);
+    prepared.dispose();
   }
   const deleteLink = el<HTMLInputElement>('delete-link');
   deleteLink.value = `${window.location.origin}/d/${created.id}#${encodeTokenFragment(created.deleteToken, separate)}`;

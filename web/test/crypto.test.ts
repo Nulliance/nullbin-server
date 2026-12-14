@@ -36,6 +36,21 @@ function input(over: Partial<PasteInput> = {}): PasteInput {
   return { text: 'hello', file: null, filename: null, mime: null, password: '', discussion: false, ...over };
 }
 
+test('disposing an upload clears its link and recipient keys even before streaming', async () => {
+  for (const started of [false, true]) {
+    const prepared = preparePaste(sodium, input({ recipients: 2 }));
+    if (started) {
+      const stream = prepared.chunks();
+      await stream.next();
+      await stream.return();
+    }
+    prepared.dispose();
+    for (const key of [prepared.fragmentKey, ...prepared.recipientSecrets]) {
+      assert.ok(key.length > 0 && key.every((byte) => byte === 0));
+    }
+  }
+});
+
 function bytes(n: number, seed = 1): Uint8Array {
   const b = new Uint8Array(n);
   let x = seed;

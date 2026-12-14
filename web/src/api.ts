@@ -155,8 +155,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * busy upload. If an earlier attempt was stored but its response was lost,
  * the server answers 409 with next_chunk = n + 1, which counts as success.
  */
-export async function putChunk(id: string, n: number, uploadToken: string, data: Uint8Array<ArrayBuffer>): Promise<void> {
+export async function putChunk(id: string, n: number, uploadToken: string, data: Uint8Array<ArrayBuffer>, beforeAttempt?: () => void): Promise<void> {
   for (let attempt = 0; ; attempt++) {
+    beforeAttempt?.();
     let resp: Response | null = null;
     try {
       resp = await fetch(apiURL(`/api/v1/pastes/${id}/chunks/${n}`), {

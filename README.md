@@ -206,8 +206,10 @@ macOS.
    Press **Ctrl+C** in the terminal to stop it. Run the same `docker run`
    command to start it again; your pastes are kept.
 
-This local copy is only reachable from your own computer. To host Nullbin
-for others, with HTTPS, follow one of the setups below.
+Keep the local test server bound to loopback as shown and stop it when
+done. It does not check the Host header, so a website open in your browser
+may be able to send it requests. For regular use, follow one of the HTTPS
+setups below and keep the API behind the supplied domain-specific proxy.
 
 ## Choose a setup
 
@@ -688,7 +690,10 @@ limits.
 
 **The whole link is a secret.** Anyone with the full link can read the
 paste, and also needs the password if one is set. Send the two separately.
-Links can linger in browser history, chat logs and clipboard history.
+Save the links you need before leaving the page. Going Back won't restore
+the generated links or a password-protected or separate-link reader.
+Ordinary text and drafts you explicitly cloned may still be there. Links
+can linger in browser history, chat logs and clipboard history.
 
 **What you still have to trust:**
 

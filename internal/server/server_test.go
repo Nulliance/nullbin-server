@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -772,6 +773,7 @@ func TestPanicIsRecoveredWithoutLeakingRequestData(t *testing.T) {
 
 func TestScrubAddresses(t *testing.T) {
 	cases := map[string]string{
+		"client fdab::feed": "client [redacted]",
 		"http: TLS handshake error from 192.0.2.1:52144: EOF":  "http: TLS handshake error from [redacted] EOF",
 		"http: panic serving [2001:db8::1]:443: boom":          "http: panic serving [redacted] boom",
 		"http2: server: error reading preface from client ::1": "http2: server: error reading preface from client [redacted]",
@@ -788,6 +790,11 @@ func TestScrubAddresses(t *testing.T) {
 func TestDescribeErrorHidesPaths(t *testing.T) {
 	id := storage.NewID()
 	_, err := os.Open(filepath.Join(t.TempDir(), "pastes", id, "blob"))
+	for _, known := range []error{storage.ErrNotFound, storage.ErrNewerFormat, io.ErrUnexpectedEOF} {
+		if got := describeError(errors.Join(known, err)); got != known.Error() {
+			t.Errorf("expected just the fixed error message, got %q", got)
+		}
+	}
 	got := describeError(fmt.Errorf("wrapped %s: %w", id, err))
 	if strings.Contains(got, id) || !strings.HasPrefix(got, "open: ") {
 		t.Fatalf("describeError = %q", got)

@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"runtime/debug"
 	"strings"
 	"syscall"
 
@@ -86,7 +85,8 @@ func recoverPanics(logger *log.Logger, next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler {
 				panic(v) // net/http aborts the response silently
 			}
-			logger.Printf("error: handler panic (%T)\n%s", v, debug.Stack())
+			// A raw stack dump includes argument words from request handlers.
+			logger.Printf("error: handler panic (%T)", v)
 			writeError(w, http.StatusInternalServerError, "internal error")
 		}()
 		next.ServeHTTP(w, r)
@@ -107,13 +107,13 @@ func (s scrubWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// scrubAddresses replaces every word that contains a digit together with
-// a '.' or an inner ':' (IPv4, IPv6, host:port) with [redacted].
+// scrubAddresses redacts IPv4, IPv6 and host:port words. An IPv6 address
+// can consist entirely of letters and colons, even without a port.
 func scrubAddresses(msg string) string {
 	fields := strings.Fields(msg)
 	for i, f := range fields {
 		core := strings.TrimRight(f, ":,;)")
-		if strings.ContainsAny(core, "0123456789") && strings.ContainsAny(core, ".:") {
+		if strings.Count(f, ":") >= 2 || (strings.ContainsAny(core, "0123456789") && strings.ContainsAny(core, ".:")) {
 			fields[i] = "[redacted]"
 		}
 	}
@@ -124,30 +124,29 @@ func scrubAddresses(msg string) string {
 // paste IDs) or any other request data. Unknown error types are reported
 // by type only.
 func describeError(err error) string {
-	switch {
-	case err == nil:
+	if err == nil {
 		return "<nil>"
-	case errors.Is(err, storage.ErrCorrupt),
-		errors.Is(err, storage.ErrNotFound),
-		errors.Is(err, storage.ErrConflict),
-		errors.Is(err, storage.ErrTooLarge),
-		errors.Is(err, storage.ErrIncomplete),
-		errors.Is(err, storage.ErrEmptyChunk),
-		errors.Is(err, storage.ErrChunkTooSmall),
-		errors.Is(err, storage.ErrNotErased),
-		errors.Is(err, storage.ErrNewerFormat),
-		errors.Is(err, io.ErrUnexpectedEOF):
-		return err.Error()
 	}
-	// Path errors carry the path (with the paste ID) separately from the
-	// cause. The cause is an errno or a fixed message, so it is safe to log.
+	// A wrapper (including a joined cleanup error) may name the paste.
+	// Log only the matched, fixed message, never the wrapper's text.
+	for _, known := range []error{
+		storage.ErrCorrupt, storage.ErrNewerFormat, storage.ErrNotFound,
+		storage.ErrConflict, storage.ErrTooLarge, storage.ErrIncomplete,
+		storage.ErrEmptyChunk, storage.ErrChunkTooSmall, storage.ErrNotErased,
+		io.ErrUnexpectedEOF,
+	} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	// Recurse on the cause: its own wrappers may contain paths too.
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
-		return pe.Op + ": " + describeCause(pe.Err)
+		return pe.Op + ": " + describeError(pe.Err)
 	}
 	var le *os.LinkError
 	if errors.As(err, &le) {
-		return le.Op + ": " + describeCause(le.Err)
+		return le.Op + ": " + describeError(le.Err)
 	}
 	var se *os.SyscallError
 	if errors.As(err, &se) {
@@ -158,13 +157,4 @@ func describeError(err error) string {
 		return errno.Error()
 	}
 	return fmt.Sprintf("%T", err)
-}
-
-func describeCause(err error) string {
-	var pe *fs.PathError
-	var le *os.LinkError
-	if err == nil || errors.As(err, &pe) || errors.As(err, &le) {
-		return describeError(err)
-	}
-	return err.Error()
 }

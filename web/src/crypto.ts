@@ -75,6 +75,8 @@ export interface PreparedPaste {
   recipientSecrets: Uint8Array[];
   /** The access token of each recipient link, in the same order; sent to the server. */
   recipientTokens: string[];
+  /** Clear mutable secrets even if the upload ended before chunks() began. */
+  dispose: () => void;
   /** Produces the blob. Call once. */
   chunks: () => AsyncGenerator<Uint8Array, void, undefined>;
 }
@@ -134,18 +136,21 @@ const READ_BLOCK = 16 * CHUNK_SIZE;
 export function deriveKey(sodium: Sodium, fragmentKey: Uint8Array, password: string, salt: Uint8Array): Uint8Array {
   if (fragmentKey.length !== KEY_BYTES || salt.length !== SALT_BYTES) throw new Error('bad key or salt length');
   const pw = sodium.from_string(password.normalize('NFC'));
-  const stretched = sodium.crypto_pwhash(
-    KEY_BYTES,
-    pw,
-    salt,
-    sodium.crypto_pwhash_OPSLIMIT_MODERATE,
-    sodium.crypto_pwhash_MEMLIMIT_MODERATE,
-    sodium.crypto_pwhash_ALG_ARGON2ID13,
-  );
-  const key = sodium.crypto_generichash(KEY_BYTES, stretched, fragmentKey);
-  sodium.memzero(stretched);
-  sodium.memzero(pw);
-  return key;
+  let stretched: Uint8Array | undefined;
+  try {
+    stretched = sodium.crypto_pwhash(
+      KEY_BYTES,
+      pw,
+      salt,
+      sodium.crypto_pwhash_OPSLIMIT_MODERATE,
+      sodium.crypto_pwhash_MEMLIMIT_MODERATE,
+      sodium.crypto_pwhash_ALG_ARGON2ID13,
+    );
+    return sodium.crypto_generichash(KEY_BYTES, stretched, fragmentKey);
+  } finally {
+    if (stretched) sodium.memzero(stretched);
+    sodium.memzero(pw);
+  }
 }
 
 /**
@@ -173,10 +178,14 @@ export function preparePaste(sodium: Sodium, input: PasteInput): PreparedPaste {
   };
   const metaBytes = new TextEncoder().encode(JSON.stringify(meta));
   if (metaBytes.length > MAX_META_BYTES) {
+    sodium.memzero(metaBytes);
     throw new PasteError('too-large', 'The text is too long. The limit is about 16 MiB.');
   }
   const streamLength = META_LENGTH_BYTES + metaBytes.length + meta.size;
-  if (streamLength > MAX_STREAM_LENGTH) throw new PasteError('too-large', 'The file is too large.');
+  if (streamLength > MAX_STREAM_LENGTH) {
+    sodium.memzero(metaBytes);
+    throw new PasteError('too-large', 'The file is too large.');
+  }
   const padded = paddedLength(streamLength);
 
   const fragmentKey = sodium.randombytes_buf(KEY_BYTES);
@@ -196,6 +205,13 @@ export function preparePaste(sodium: Sodium, input: PasteInput): PreparedPaste {
   sodium.memzero(master);
   const file = input.file;
   let used = false;
+  const dispose = () => {
+    used = true;
+    sodium.memzero(metaBytes);
+    sodium.memzero(streamKey);
+    sodium.memzero(fragmentKey);
+    for (const secret of recipientSecrets) sodium.memzero(secret);
+  };
 
   async function* chunks(): AsyncGenerator<Uint8Array, void, undefined> {
     if (used) throw new Error('chunks() may only be called once');
@@ -240,14 +256,19 @@ export function preparePaste(sodium: Sodium, input: PasteInput): PreparedPaste {
     try {
       yield* put(encodeFrameLength(metaBytes.length)); // same 4-byte big-endian encoding
       yield* put(metaBytes);
+      sodium.memzero(metaBytes);
       if (file) {
         // Exactly meta.size bytes, the size the padding was computed from.
         const size = meta.size;
         for (let off = 0; off < size; off += READ_BLOCK) {
           const want = Math.min(READ_BLOCK, size - off);
           const block = new Uint8Array(await file.slice(off, off + want).arrayBuffer());
-          if (block.length !== want || file.size !== size) throw new Error('The file changed while reading it.');
-          yield* put(block);
+          try {
+            if (block.length !== want || file.size !== size) throw new Error('The file changed while reading it.');
+            yield* put(block);
+          } finally {
+            sodium.memzero(block);
+          }
         }
       }
       const zeros = new Uint8Array(CHUNK_SIZE);
@@ -263,7 +284,7 @@ export function preparePaste(sodium: Sodium, input: PasteInput): PreparedPaste {
     }
   }
 
-  return { fragmentKey, totalSize: blobSize(padded), commentToken, burnToken, recipientSecrets, recipientTokens, chunks };
+  return { fragmentKey, totalSize: blobSize(padded), commentToken, burnToken, recipientSecrets, recipientTokens, chunks, dispose };
 }
 
 export interface OpenedPaste {

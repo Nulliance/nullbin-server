@@ -223,8 +223,10 @@ test('a chunk whose response was lost is not uploaded twice', async () => {
     return new Response(JSON.stringify({ error: 'chunk out of order', next_chunk: 4 }), { status: 409 });
   }) as typeof fetch;
   try {
-    await putChunk('0123456789abcdef0123456789abcdef', 3, 'x'.repeat(43), new Uint8Array(1));
+    let checks = 0;
+    await putChunk('0123456789abcdef0123456789abcdef', 3, 'x'.repeat(43), new Uint8Array(1), () => { checks++; });
     assert.equal(calls.length, 2);
+    assert.equal(checks, calls.length, 'each retry checks that the upload is still active');
   } finally {
     globalThis.fetch = realFetch;
   }

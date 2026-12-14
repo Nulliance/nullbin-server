@@ -320,6 +320,84 @@ test('the browser itself blocks HTML injection and isolates the page', async () 
   await h.context.close();
 });
 
+test('leaving clears paste drafts, generated links, password gates and management controls', async (t) => {
+  await restartAPI();
+  t.after(() => restartAPI());
+  const leave = (h: Harness) => h.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  const draft = await open();
+  await goto(draft, `${origin}/`);
+  await draft.page.fill('#text', 'private draft');
+  await draft.page.check('#password-switch');
+  await draft.page.fill('#password', 'draft password');
+  await draft.page.setInputFiles('#file', { name: 'draft.txt', mimeType: 'text/plain', buffer: Buffer.from('note') });
+  await leave(draft);
+  for (const field of ['#text', '#password']) assert.equal(await draft.page.inputValue(field), '');
+  assert.equal(await draft.page.textContent('#file-list'), '');
+  await draft.check();
+  await draft.context.close();
+
+  const creator = await open();
+  await goto(creator, `${origin}/`);
+  await creator.page.fill('#text', 'password-protected paste');
+  await creator.page.check('#password-switch');
+  await creator.page.fill('#password', 'reader password');
+  await creator.page.click('#create-submit');
+  await creator.page.waitForSelector('#result:not([hidden])', { timeout: 60_000 });
+  const share = (await creator.page.textContent('#share-link'))!;
+  await creator.page.click('#result-qr');
+  assert.equal(await creator.page.textContent('#qr-link'), share);
+  await leave(creator);
+  assert.equal(await creator.page.textContent('#share-link'), '');
+  assert.equal(await creator.page.inputValue('#delete-link'), '');
+  assert.equal(await creator.page.getAttribute('#result-email', 'href'), null);
+  assert.equal(await creator.page.textContent('#qr-link'), '');
+  assert.equal(await creator.page.locator('#qr-image svg').count(), 0);
+  await creator.check();
+  await creator.context.close();
+
+  const gate = await open();
+  await goto(gate, share);
+  await gate.page.fill('#view-password', 'partial');
+  await leave(gate);
+  assert.equal(await gate.page.inputValue('#view-password'), '');
+  assert.ok(await gate.page.isHidden('#gate-password'));
+  await gate.check();
+  await gate.context.close();
+
+  const reader = await open();
+  await goto(reader, share);
+  await unlock(reader.page, 'reader password');
+  await reader.page.waitForSelector('#view-content:not([hidden])', { timeout: 60_000 });
+  await leave(reader);
+  assert.equal(await reader.page.textContent('#view-content'), '');
+  assert.ok(await reader.page.isVisible('#problem'));
+  await leave(reader); // leaving the cleared history entry is safe too
+  await reader.check();
+  await reader.context.close();
+
+  const separate = await open();
+  await goto(separate, `${origin}/`);
+  await separate.page.fill('#text', 'separate links');
+  await separate.page.check('#recipients');
+  await separate.page.click('#create-submit');
+  await separate.page.waitForSelector('#recipient-list li');
+  const management = await separate.page.inputValue('#delete-link');
+  await leave(separate);
+  assert.equal(await separate.page.textContent('#recipient-list'), '');
+  assert.equal(await separate.page.inputValue('#delete-link'), '');
+  await separate.check();
+  await separate.context.close();
+
+  const owner = await open();
+  await goto(owner, management);
+  await owner.page.waitForSelector('#recipient-status li');
+  await leave(owner);
+  assert.equal(await owner.page.textContent('#recipient-status'), '');
+  assert.ok(await owner.page.isHidden('#delete-confirm'));
+  await owner.check();
+  await owner.context.close();
+});
+
 test('reloading an opened paste explains why the key is gone', async () => {
   const { share } = await createPaste({ text: 'reload me' });
   const h = await open();
@@ -1213,6 +1291,8 @@ test('separate links without an open limit open any number of times', async (t) 
     assert.match(chips, /Your own link/);
     assert.doesNotMatch(chips, /left|Burned/);
     assert.equal(await h.page.isVisible('#burned-note'), false);
+    await h.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+    assert.equal(await h.page.textContent('#view-content'), '', 'a separate link is not restored even without an open limit');
     await h.check();
     await h.context.close();
   }
@@ -3277,6 +3357,8 @@ test('a draft cloned from a burn paste is not cleared when leaving it later', as
   await h.page.waitForSelector('#view-text-card', { state: 'visible' });
   await h.page.click('#view-clone');
   await h.page.waitForSelector('#create:not([hidden])');
+  await h.page.check('#password-switch');
+  await h.page.fill('#password', 'a new password');
   await h.page.evaluate(() => {
     window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
@@ -3285,6 +3367,7 @@ test('a draft cloned from a burn paste is not cleared when leaving it later', as
   assert.equal(await h.page.isVisible('#problem'), false, 'the draft was not replaced');
   assert.equal(await h.page.isVisible('#create'), true);
   assert.equal(await h.page.inputValue('#text'), 'clone me');
+  assert.equal(await h.page.inputValue('#password'), '');
   await h.check();
   await h.context.close();
 });

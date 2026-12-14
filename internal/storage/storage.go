@@ -527,8 +527,6 @@ func (s *Store) AppendChunk(id string, n int, uploadToken string, body io.Reader
 	// absolutely, so an earlier failure never leaves it off.
 	charged := entryOverhead + u.Received
 	limit := min(remaining, MaxChunkBytes)
-	keep := charged // what stays charged afterwards; shrinking never fails
-	defer func() { s.resize(dir, keep) }()
 	f, err := s.openRegular(path.Join(dir, fileBlob), os.O_WRONLY)
 	if err != nil {
 		return err
@@ -576,10 +574,16 @@ func (s *Store) AppendChunk(id string, n int, uploadToken string, body io.Reader
 		err = f.Sync()
 	}
 	if err != nil {
-		f.Truncate(u.Received)
+		// Do not refund a reservation until the partial data is gone.
+		// If cleanup fails, a retry or expiry will reconcile the charge.
+		if cleanupErr := f.Truncate(u.Received); cleanupErr != nil {
+			return errors.Join(err, cleanupErr)
+		}
+		s.resize(dir, charged)
 		return err
 	}
-	keep = charged + written
+	// The last segment may have reserved more than was written.
+	s.resize(dir, charged+written)
 	u.Received += written
 	u.NextChunk++
 	u.UpdatedAt = s.now().UTC()
@@ -1151,7 +1155,7 @@ func (s *Store) AddComment(id, commentToken string, ciphertext []byte) (int, err
 		}
 		// Refund only if the comment is not there: the write may have
 		// failed after the file was already in place.
-		if _, lerr := s.root.Lstat(path.Join(cdir, name)); lerr != nil {
+		if _, lerr := s.root.Lstat(path.Join(cdir, name)); errors.Is(lerr, fs.ErrNotExist) {
 			s.grow(dir, -charge)
 		}
 		return 0, err

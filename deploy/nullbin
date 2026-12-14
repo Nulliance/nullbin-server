@@ -493,13 +493,20 @@ $changes" >&2
   }
 
   verify_release_tag() {
-    local tag=$1 slug verifier owner_home
+    local tag=$1 commit=$2 slug verifier owner_home oid details
+    # Gitsign verifies the annotated tag object. Also bind the signed
+    # version and its direct commit to the release selected by the caller.
+    oid=$(g rev-parse --quiet --verify "refs/tags/$tag^{tag}") || die "$tag must be an annotated tag"
+    details=$(g for-each-ref --format='%(objectname) %(tag) %(*objecttype) %(*objectname)' "refs/tags/$tag")
+    [[ $details == "$oid $tag commit $commit" ]] || die "$tag does not name the expected release commit"
     slug=$(repo_slug) || die "could not determine the GitHub repository for signature verification"
     verifier=$(gitsign_verifier)
     owner_home=$(getent passwd "$owner" | cut -d: -f6)
     [[ -n $owner_home && -d $owner_home ]] || die "could not determine the checkout owner's home directory for signature verification"
     echo "Verifying $tag was signed by $slug's Release workflow..."
-    as_owner env HOME="$owner_home" "$verifier" verify-tag \
+    # Gitsign discovers the repository from its working directory. The
+    # caller (including cloud-init) can be anywhere on the filesystem.
+    as_owner env -C "$repo" HOME="$owner_home" "$verifier" verify-tag \
       --certificate-identity "https://github.com/$slug/.github/workflows/release.yml@refs/heads/main" \
       --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
       --certificate-github-workflow-repository "$slug" \
@@ -507,6 +514,8 @@ $changes" >&2
       --certificate-github-workflow-trigger "workflow_dispatch" \
       "$tag" ||
       die "$tag does not have a valid signature from $slug's Release workflow"
+    [[ $(g rev-parse --quiet --verify "refs/tags/$tag") == "$oid" ]] ||
+      die "$tag changed during release verification"
   }
   # Only canonical stable releases are comparable. Fail closed if the
   # installed checkout cannot be identified, or ordering is unavailable.
@@ -549,12 +558,12 @@ $changes" >&2
     local target=$1
     g fetch --quiet --tags origin "+refs/heads/main:refs/remotes/origin/main" ||
       echo "Could not fetch new releases (see the message above); using releases already downloaded."
-    g rev-parse --quiet --verify "refs/tags/$target^{commit}" >/dev/null || die "release $target was not found"
+    release_commit=$(g rev-parse --quiet --verify "refs/tags/$target^{commit}") || die "release $target was not found"
     if [[ ${NULLBIN_TEST_UNRELEASED:-} == 1 ]]; then
       echo "NULLBIN_TEST_UNRELEASED=1: not checking that $target is a release (for testing only)." >&2
       return 0
     fi
-    g merge-base --is-ancestor "refs/tags/$target^{commit}" refs/remotes/origin/main 2>/dev/null ||
+    g merge-base --is-ancestor "$release_commit" refs/remotes/origin/main 2>/dev/null ||
       die "$target is not on Nullbin's main branch, so it is not a release"
     case $(release_status "$target") in
       200) ;;
@@ -564,7 +573,7 @@ $changes" >&2
     # Only check_version_change's explicit legacy rollback can reach
     # this point with an unsigned release. Never waive a required signature.
     if ! older_than "$target" v0.5.5; then
-      verify_release_tag "$target"
+      verify_release_tag "$target" "$release_commit"
     fi
   }
 
@@ -572,7 +581,7 @@ $changes" >&2
     install)
       # A new clone is on main, whose copy of this script is trusted: it
       # checks the release before anything from the release runs as root.
-      local target changes
+      local target changes release_commit
       [[ $# -le 1 ]] || die "usage: sudo ./nullbin install [v1.2.3]"
       [[ ! -f $deploy/.env && ! -f $deploy/.env.api ]] ||
         die "Nullbin is already set up here; to change its version, run: sudo ./nullbin update"
@@ -588,7 +597,7 @@ $changes" >&2
       [[ -z $changes ]] || die "the checkout has files that did not come with Nullbin, which would be built in:
 $changes
 Start again from a new clone."
-      g -c advice.detachedHead=false checkout --quiet --detach "refs/tags/$target"
+      g -c advice.detachedHead=false checkout --quiet --detach "$release_commit"
       echo "Installed $target (commit $(g rev-parse HEAD))."
       echo "Next: sudo ./nullbin setup paste.example.com (or setup-api for a separate website)"
       ;;
@@ -664,7 +673,7 @@ Start again from a new clone."
       ;;
     update)
       layout
-      local target current changes mode=update
+      local target current changes release_commit mode=update
       current=$(installed)
       if [[ ${1:-} == --rollback || ${1:-} == --rollback-unsigned ]]; then
         mode=$1
@@ -697,8 +706,8 @@ Set them aside with: git -C $repo stash --include-untracked (and move ignored on
       local previous snapshot=$deploy/$config.before-update
       previous=$(g rev-parse HEAD)
       as_owner cp -p -- "$deploy/$config" "$snapshot"
-      # The verified tag itself, never a local branch with the same name.
-      g -c advice.detachedHead=false checkout --quiet --detach "refs/tags/$target"
+      # Use the commit already checked, not a second resolution of the tag.
+      g -c advice.detachedHead=false checkout --quiet --detach "$release_commit"
       # Start with the release's own copy of this script, so changes to how
       # Nullbin starts take effect with the update that brings them.
       if "$deploy/nullbin" start; then

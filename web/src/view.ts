@@ -33,6 +33,7 @@ import { MAX_PREVIEW_BYTES } from './image.ts';
 import { attachmentPreview, MAX_TEXT_PREVIEW_BYTES, type AttachmentPreview } from './attachment-preview.ts';
 import { clearPreview, previewGeneration, showImage, showTextPreview } from './preview.ts';
 import { closeShareDialog } from './share.ts';
+import { pageLifetime } from './page-lifetime.ts';
 import { textPreview } from './text-preview.ts';
 
 // The File System Access API is not in TypeScript's DOM types yet.
@@ -45,7 +46,10 @@ export { textPreview, MAX_PREVIEW_LINES, MAX_PREVIEW_CHARS } from './text-previe
 
 export async function initView(id: string, fragment: string): Promise<void> {
   showSection('view');
+  const loading = pageLifetime(() => { fragment = ''; });
   const sodium = await loadSodium();
+  if (!loading.active()) return;
+  loading.finish();
   const parsed = parseKeyFragment(sodium, fragment);
   if (!parsed) {
     showProblem(
@@ -65,9 +69,9 @@ export async function initView(id: string, fragment: string): Promise<void> {
     // Leaving before Open clears the key and the gate, as leaving an opened
     // paste does: a page the browser restores with Back must not still offer
     // to open it, using up an open the first reader never used.
-    let leftGate = false;
+    const gateLife = new AbortController();
     const leaveGate = () => {
-      leftGate = true;
+      gateLife.abort();
       parsed.key.fill(0);
       parsed.recipient?.fill(0);
       show(gate, false);
@@ -77,9 +81,12 @@ export async function initView(id: string, fragment: string): Promise<void> {
     reveal(gate);
     const button = el<HTMLButtonElement>('burn-open');
     el('burn-title').focus(); // announce the warning; the next Tab reaches the button
-    await new Promise<void>((resolve) => button.addEventListener('click', () => resolve(), { once: true }));
+    await new Promise<void>((resolve) => {
+      button.addEventListener('click', () => resolve(), { once: true, signal: gateLife.signal });
+      gateLife.signal.addEventListener('abort', () => resolve(), { once: true });
+    });
     window.removeEventListener('pagehide', leaveGate);
-    if (leftGate) return;
+    if (gateLife.signal.aborted) return;
     show(gate, false);
   }
   await open(id, parsed.key, parsed.burn, parsed.recipient, `${window.location.origin}/p/${id}${fragment}`);
@@ -100,30 +107,41 @@ async function open(id: string, key: Uint8Array, burn: boolean, recipient: Uint8
   // server reported, so a wrong computer clock does not matter.
   let deadline: number | null = null;
   let file: CloneableAttachment | null = null;
-  // A paste with an open limit does not outlast the visit. The guard is in
-  // place before the first await: leaving at any point (for another page in
-  // this tab, or closing it) clears whatever has been decrypted so far, and
-  // the steps below stop at their next check, so a page the browser keeps in
-  // its back/forward cache cannot bring the paste back.
-  // Until the server says whether a separate link has a limit, assume so.
-  let limited = burn || recipient !== null;
+  // Default to clearing on departure, including while the password gate
+  // or download is pending. Only a finished, ordinary link-only paste can
+  // keep its text in a browser history entry.
+  let keepText = false;
+  const actions = new AbortController();
   let left = false;
   let discussionKey: Uint8Array | null = null;
   let disposeDiscussion = () => {};
+  let stopCountdown = () => {};
   let readsKnown: number | null = null;
   const leave = () => {
     void reader?.cancel();
     file?.wipe();
     closeShareDialog();
-    if (!limited) return;
+    if (keepText || left) return;
     left = true;
+    window.removeEventListener('pagehide', leave);
+    // The preview was cleared by the global pagehide listener. Its
+    // controls are about to be removed, including for a second departure.
+    window.removeEventListener('pagehide', clearPreview);
+    actions.abort();
+    stopCountdown();
+    key.fill(0);
+    recipient?.fill(0);
+    password = null;
+    el<HTMLInputElement>('view-password').value = '';
     disposeDiscussion();
     if (discussionKey) discussionKey.fill(0);
     // The share link (with its key) leaves the page too.
     el('view-email').removeAttribute('href');
     el('view-text').replaceChildren();
     el('view-content').replaceChildren();
-    showProblem('This paste was cleared from this page', `Its link has an open limit, so it was cleared when you left. ${readsKnown === 0 ? 'It can’t be opened again with this link.' : 'Open its link again to read it, if it has opens left; that uses another open.'}`);
+    showProblem('This paste was cleared from this page', burn
+      ? `Its link has an open limit, so it was cleared when you left. ${readsKnown === 0 ? 'It can’t be opened again with this link.' : 'Open its link again to read it, if it has opens left; that uses another open.'}`
+      : 'Open the original link again to read it.');
   };
   const stopIfLeft = () => { if (left) throw new PasteError('cancelled', 'Left the page.'); };
   window.addEventListener('pagehide', leave);
@@ -134,6 +152,7 @@ async function open(id: string, key: Uint8Array, burn: boolean, recipient: Uint8
   stage.textContent = 'Downloading';
   progress.set(0, '');
   try {
+    stopIfLeft();
     let download;
     if (burn || recipient !== null) {
       // Fetch only the public salt/flags; no ciphertext is consumed until
@@ -159,6 +178,7 @@ async function open(id: string, key: Uint8Array, burn: boolean, recipient: Uint8
           if (!(e instanceof ApiError) || e.status !== 404 || !prefix.password) throw e;
           // A missing/consumed paste stops here; an incorrect password may
           // be retried while the unconsumed paste still exists.
+          stopIfLeft();
           await fetchBurnPrefix(id);
         }
       }
@@ -169,7 +189,6 @@ async function open(id: string, key: Uint8Array, burn: boolean, recipient: Uint8
     // A separate link without a limit has no count, whatever its link says.
     if (recipient !== null) burn = download.readsRemaining !== null;
     readsRemaining = download.readsRemaining ?? 0;
-    limited = burn;
     if (burn) readsKnown = readsRemaining;
     if (download.expiresIn !== null) deadline = Date.now() + download.expiresIn * 1000;
     reader = new ByteReader(body, (received) => {
@@ -177,6 +196,7 @@ async function open(id: string, key: Uint8Array, burn: boolean, recipient: Uint8
     });
     stopIfLeft();
     opened = await openPaste(sodium, reader, key, async (attempt) => {
+      stopIfLeft();
       if (password !== null && attempt === 0) return password;
       asked = true;
       const entered = await askPassword(attempt);
@@ -242,21 +262,25 @@ async function open(id: string, key: Uint8Array, burn: boolean, recipient: Uint8
   show(el('burned-note'), burned);
   // The time left comes from the server, which decides when to delete it.
   if (deadline !== null && !burned) {
-    startCountdown(el('view-expires-text'), deadline, (left) => (left > 0 ? `Deleted from the server in ${formatCountdown(left)}` : 'Expired: deleted from the server'));
+    stopCountdown = startCountdown(el('view-expires-text'), deadline, (left) => (left > 0 ? `Deleted from the server in ${formatCountdown(left)}` : 'Expired: deleted from the server'));
     show(el('view-expires'));
   }
 
-  if (meta.text.length > 0 || !opened.file) renderText(meta.text);
-  const attachment = file ? renderFile(file, meta.filename, meta.size, meta.mime, () => reader!.cancel()) : null;
+  if (meta.text.length > 0 || !opened.file) renderText(meta.text, actions.signal);
+  const attachment = file ? renderFile(file, meta.filename, meta.size, meta.mime, () => reader!.cancel(), actions.signal) : null;
   // Moving on to a draft (Clone) ends this view: its page listeners go too,
   // or leaving the draft later would clear it as if it were this paste.
-  initReaderActions(meta.text, shareURL, !burn || readsRemaining > 0, attachment, () => {
+  initReaderActions(meta.text, shareURL, !burn || readsRemaining > 0, attachment, actions.signal, () => {
+    actions.abort();
+    stopCountdown();
+    file?.wipe();
     disposeDiscussion();
     window.removeEventListener('pagehide', leave);
     if (restored) window.removeEventListener('pageshow', restored);
   });
   let restored: ((event: PageTransitionEvent) => void) | null = null;
-  if (!burn && file) {
+  keepText = !burn && !asked && recipient === null && !opened.discussion;
+  if (keepText && file) {
     // Leaving the page wipes the attachment. If the browser restores the page
     // from its back/forward cache, keep the text but say the file is gone
     // and turn off what needs it, instead of leaving buttons that fail.
@@ -278,7 +302,7 @@ async function open(id: string, key: Uint8Array, burn: boolean, recipient: Uint8
   if (opened.discussion) disposeDiscussion = initDiscussion(id, opened.discussion);
 }
 
-function renderText(text: string): void {
+function renderText(text: string, signal: AbortSignal): void {
   const box = el('view-text');
   const preview = textPreview(text);
   const lines = preview.text.split(/\r\n?|\n/);
@@ -308,12 +332,12 @@ function renderText(text: string): void {
   wrap.addEventListener('click', () => {
     const on = box.classList.toggle('nb-wrap');
     wrap.setAttribute('aria-pressed', String(on));
-  });
-  bindCopy(el<HTMLButtonElement>('text-copy'), () => text, 'Text copied');
+  }, { signal });
+  bindCopy(el<HTMLButtonElement>('text-copy'), () => text, 'Text copied', undefined, undefined, signal);
   reveal(el('view-text-card'));
 }
 
-function renderFile(attachment: CloneableAttachment, filename: string | null, size: number, mime: string | null, cancel: () => Promise<void>): CloneAttachment {
+function renderFile(attachment: CloneableAttachment, filename: string | null, size: number, mime: string | null, cancel: () => Promise<void>, signal: AbortSignal): CloneAttachment {
   // Show the name that will be saved, so bidi controls cannot disguise it.
   el('view-filename').textContent = safeFilename(filename);
   el('view-filesize').textContent = formatBytes(size);
@@ -331,6 +355,7 @@ function renderFile(attachment: CloneableAttachment, filename: string | null, si
     imageShow.disabled = true; // one reader of the attachment at a time
     saveFile(attachment.stream(), safeFilename(filename), size, (localFile) => { savedFile = localFile; }).then(
       (saved) => {
+        if (signal.aborted) return;
         done();
         imageShow.disabled = false;
         clone.disabled = !attachment.canClone && savedFile === null;
@@ -344,6 +369,7 @@ function renderFile(attachment: CloneableAttachment, filename: string | null, si
         announce('The file was decrypted, verified and saved.');
       },
       (e: unknown) => {
+        if (signal.aborted) return;
         done();
         clone.disabled = !attachment.canClone && savedFile === null;
         show(imageShow, false); // the attachment could not be read
@@ -359,7 +385,7 @@ function renderFile(attachment: CloneableAttachment, filename: string | null, si
         err.focus();
       },
     );
-  });
+  }, { signal });
   // Previews always read the verified copy held in memory (every previewable
   // size is kept), never the saved file on disk, which could have changed.
   initAttachmentPreview(imageShow, attachmentPreview(safeFilename(filename), mime, size), safeFilename(filename), async () => {
@@ -369,7 +395,7 @@ function renderFile(attachment: CloneableAttachment, filename: string | null, si
     try { return await attachment.clone(); }
     catch (e) { void cancel(); throw e; }
     finally { save.disabled = false; clone.disabled = disabled; }
-  });
+  }, signal);
   reveal(el('view-file-card'));
   return {
     available: attachment.canClone,
@@ -389,7 +415,7 @@ function renderFile(attachment: CloneableAttachment, filename: string | null, si
  * The preview button. Nothing is decoded until the reader presses it, and
  * then only the complete, verified attachment.
  */
-function initAttachmentPreview(button: HTMLButtonElement, kind: AttachmentPreview | null, name: string, load: () => Promise<File>): void {
+function initAttachmentPreview(button: HTMLButtonElement, kind: AttachmentPreview | null, name: string, load: () => Promise<File>, signal: AbortSignal): void {
   const note = el('image-note');
   const label = button.querySelector('span')!;
   const use = button.querySelector('use')!;
@@ -425,7 +451,7 @@ function initAttachmentPreview(button: HTMLButtonElement, kind: AttachmentPrevie
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (cancelled()) return;
       shown = kind === 'image' ? await showImage(bytes, name) : showTextPreview(bytes);
-      if (cancelled()) { clearPreview(); return; }
+      if (cancelled()) return;
       if (!shown) explain(kind === 'image' ? 'This file can’t be shown as an image. You can still save it.' : 'This file can’t be shown as text. You can still save it.');
     } catch (e) {
       if (cancelled()) return;
@@ -437,7 +463,7 @@ function initAttachmentPreview(button: HTMLButtonElement, kind: AttachmentPrevie
     if (cancelled()) return;
     expanded(shown);
     if (!shown) show(button, false);
-  });
+  }, { signal });
 }
 
 /** Shows the password gate and resolves with what the reader enters, or null if they cancel. */
@@ -482,6 +508,7 @@ function askPassword(attempt: number): Promise<string | null> {
       show(form, false);
       resolve(null);
     };
+    window.addEventListener('pagehide', onCancel, { signal: listeners.signal });
     form.addEventListener('submit', onSubmit, { signal: listeners.signal });
     el('view-password-cancel').addEventListener('click', onCancel, { signal: listeners.signal });
   });

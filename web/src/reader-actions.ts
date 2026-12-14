@@ -22,8 +22,8 @@ function clearView(): void {
   clearPreview();
 }
 
-export function initReaderActions(text: string, url: string, shareable: boolean, attachment: CloneAttachment | null, disposeDiscussion: () => void = () => {}): void {
-  initShareActions('view', url, shareable);
+export function initReaderActions(text: string, url: string, shareable: boolean, attachment: CloneAttachment | null, signal: AbortSignal, disposeView: () => void): void {
+  initShareActions('view', url, shareable, signal);
   const clone = el<HTMLButtonElement>('view-clone');
   clone.disabled = attachment !== null && !attachment.available;
   clone.title = clone.disabled
@@ -34,26 +34,27 @@ export function initReaderActions(text: string, url: string, shareable: boolean,
     const done = busy(clone, 'Cloning…');
     try {
       const file = attachment ? await attachment.load() : null;
+      if (signal.aborted) return;
       history.replaceState(null, '', '/');
-      disposeDiscussion();
+      disposeView();
       clearView();
       initCreate({ text, file });
       toast('Copied to a new draft');
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'The attachment could not be cloned.', 'warn');
+      if (!signal.aborted) toast(e instanceof Error ? e.message : 'The attachment could not be cloned.', 'warn');
     } finally {
       done();
     }
-  });
+  }, { signal });
   const raw = el<HTMLButtonElement>('view-raw');
   const save = el<HTMLButtonElement>('text-download');
   for (const button of [raw, save]) {
     button.disabled = text.length === 0;
     button.title = text.length === 0 ? 'This paste contains only a file. Use Save file to download it.' : '';
   }
-  raw.addEventListener('click', () => openRawText(text));
+  raw.addEventListener('click', () => openRawText(text), { signal });
   save.addEventListener('click', () => {
     downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), 'paste.txt');
     toast('Document saved');
-  });
+  }, { signal });
 }

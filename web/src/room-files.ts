@@ -92,21 +92,25 @@ export async function uploadRoomFile(
   let id: string;
   let deleteToken: string;
   let keyB64: string;
-  try {
+  const checkActive = () => {
     if (isCancelled()) throw new PasteError('cancelled', 'Cancelled.');
+  };
+  try {
+    checkActive();
     const created = await createPaste(expiresIn, false, prepared.totalSize, null, null, 1, null);
+    checkActive();
     id = created.id;
     deleteToken = created.deleteToken;
     let sent = 0;
     let index = 0;
     for await (const chunk of rechunk(prepared.chunks(), UPLOAD_CHUNK)) {
-      if (isCancelled()) throw new PasteError('cancelled', 'Cancelled.');
-      await putChunk(id, index++, created.uploadToken, chunk);
+      await putChunk(id, index++, created.uploadToken, chunk, checkActive);
+      checkActive();
       sent += chunk.byteLength;
       onProgress?.(prepared.totalSize > 0 ? Math.min(1, sent / prepared.totalSize) : 1);
     }
     await finalizePaste(id, created.uploadToken, () => {
-      if (isCancelled()) throw new PasteError('cancelled', 'Cancelled.');
+      checkActive();
       beforeFinalize?.();
     });
     if (isCancelled()) {
@@ -115,7 +119,7 @@ export async function uploadRoomFile(
     }
     keyB64 = sodium.to_base64(key, sodium.base64_variants.URLSAFE_NO_PADDING);
   } finally {
-    sodium.memzero(key);
+    prepared.dispose();
   }
   return {
     file: { id, key: keyB64, name, size: file.size },

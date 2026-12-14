@@ -12,7 +12,7 @@ import { initTheme } from './theme.ts';
 import { initView } from './view.ts';
 import { initWordmark } from './wordmark.ts';
 
-const fragment = window.location.hash;
+let fragment = window.location.hash;
 if (fragment) {
   // The key stays in memory only; the address bar and this history entry
   // no longer contain it.
@@ -70,3 +70,5 @@ if (misconfigured) {
 } else {
   showProblem('Page not found', 'This address doesn’t match any page. Check the link, or create a new paste.');
 }
+// Only the active handler needs this value; do not retain a module-level copy.
+fragment = '';

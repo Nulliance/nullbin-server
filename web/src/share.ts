@@ -42,7 +42,7 @@ export function closeShareDialog(): void {
 
 let activeLink = '';
 
-export function initShareActions(scope: 'result' | 'view', url: string, available = true): void {
+export function initShareActions(scope: 'result' | 'view', url: string, available = true, signal?: AbortSignal): void {
   const email = el<HTMLAnchorElement>(`${scope}-email`);
   const qr = el<HTMLButtonElement>(`${scope}-qr`);
   const reason = 'All allowed opens have been used. This link can no longer be opened.';
@@ -58,7 +58,7 @@ export function initShareActions(scope: 'result' | 'view', url: string, availabl
     el('qr-image').replaceChildren(qrSvg(url));
     el('qr-link').textContent = url;
     el<HTMLDialogElement>('qr-dialog').showModal();
-  });
+  }, signal ? { signal } : {});
   if (dialogReady) return;
   dialogReady = true;
   const dialog = el<HTMLDialogElement>('qr-dialog');

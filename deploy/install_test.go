@@ -83,7 +83,7 @@ func TestInstallsCheckTheReleaseFirst(t *testing.T) {
 		body := script[at:]
 		body = body[:strings.Index(body, "\n      ;;\n")]
 		check := strings.Index(body, `check_release "$target"`)
-		checkout := strings.Index(body, `checkout --quiet --detach "refs/tags/$target"`)
+		checkout := strings.Index(body, `checkout --quiet --detach "$release_commit"`)
 		gate := strings.Index(body, "check_version_change ")
 		if gate < 0 || gate > check {
 			t.Errorf("nullbin %s must check the version policy before verifying the release", strings.TrimSpace(cmd))
@@ -141,5 +141,46 @@ func TestVersionChangePolicy(t *testing.T) {
 		if (err == nil) != tc.allow || (err != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 2)) {
 			t.Errorf("%s %s -> %s: expected allow=%v, got %v: %s", tc.mode, tc.current, tc.target, tc.allow, err, out)
 		}
+	}
+}
+
+// Exercise a normal annotated release, from outside the checkout as in
+// cloud-init. Substitute only the signature verifier, never contact GitHub.
+func TestReleaseVerificationUsesCheckout(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the server helper targets Linux")
+	}
+	b, err := os.ReadFile("nullbin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := strings.ReplaceAll(string(b), "\r\n", "\n")
+	start, end := strings.Index(code, "  verify_release_tag() {"), strings.Index(code, "  stable_version() {")
+	if start < 0 || end <= start {
+		t.Fatal("tag verification not found")
+	}
+	setup := `set -euo pipefail
+repo="$PWD/release checkout"
+owner=$(id -un)
+as_owner() { "$@"; }
+g() { git -C "$repo" "$@"; }
+die() { echo "$*" >&2; exit 1; }
+repo_slug() { echo "example/nullbin-server"; }
+gitsign_verifier() { echo "$repo/verifier"; }
+git init --quiet "$repo"
+g -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m release
+g -c user.name=test -c user.email=test@example.invalid tag -a v1.2.3 -m release
+export EXPECTED_CHECKOUT="$repo"
+cat >"$repo/verifier" <<'END'
+#!/usr/bin/env bash
+[[ "$PWD" == "$EXPECTED_CHECKOUT" && $1 == verify-tag && ${!#} == v1.2.3 ]]
+END
+chmod +x "$repo/verifier"
+`
+	cmd := exec.Command("bash", "-c", setup+code[start:end]+`verify_release_tag v1.2.3 "$(g rev-parse HEAD)"`)
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("verify release: %v: %s", err, output)
 	}
 }

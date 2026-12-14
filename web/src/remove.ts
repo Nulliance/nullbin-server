@@ -20,15 +20,24 @@ export function initDelete(id: string, fragment: string): void {
     return;
   }
   const { token } = parsed;
+  const actions = new AbortController();
+  const { signal } = actions;
+  // Drop the management controls and their token on departure. An old
+  // history entry must not restore the ability to delete or revoke.
+  window.addEventListener('pagehide', () => {
+    actions.abort();
+    el('recipient-status').replaceChildren();
+    showProblem('This delete page was cleared', 'Open the original delete link again to manage this paste.');
+  }, { once: true });
   showSection('delete');
   const button = el<HTMLButtonElement>('delete-confirm');
   el('delete-title').focus();
   // A paste with separate links (its delete link says so) lists them. If
   // that fails, the list stays hidden: the delete prompt covers the rest.
   if (parsed.recipients) {
-    fetchRecipients(id, token).then((list) => { if (!deleted) renderRecipients(id, token, list); }, (e: unknown) => {
+    fetchRecipients(id, token).then((list) => { if (!deleted && !signal.aborted) renderRecipients(id, token, list, signal); }, (e: unknown) => {
       // A paste that is gone is covered by the delete prompt.
-      if (deleted || (e instanceof ApiError && e.status === 404)) return;
+      if (signal.aborted || deleted || (e instanceof ApiError && e.status === 404)) return;
       const error = el('recipients-error');
       error.textContent = 'The list of links could not be loaded. Open the delete link again to try again.';
       show(error);
@@ -42,9 +51,11 @@ export function initDelete(id: string, fragment: string): void {
     show(error, false);
     try {
       await deletePaste(id, token);
+      if (signal.aborted) return;
       showDeleted();
       announce('Paste deleted.');
     } catch (e) {
+      if (signal.aborted) return;
       if (e instanceof ApiError && e.status === 404) {
         showProblem('Nothing to delete', 'The paste is already gone (expired, deleted or opened), or this delete link is wrong.');
       } else {
@@ -56,7 +67,7 @@ export function initDelete(id: string, fragment: string): void {
     } finally {
       done();
     }
-  });
+  }, { signal });
 }
 
 let deleted = false;
@@ -69,7 +80,7 @@ function showDeleted(): void {
   el('delete-done').querySelector<HTMLElement>('h2')?.focus();
 }
 
-function renderRecipients(id: string, token: string, list: RecipientState[]): void {
+function renderRecipients(id: string, token: string, list: RecipientState[], signal: AbortSignal): void {
   const error = el('recipients-error');
   el('recipient-status').replaceChildren(...list.map((r, i) => {
     const li = document.createElement('li');
@@ -88,13 +99,15 @@ function renderRecipients(id: string, token: string, list: RecipientState[]): vo
     revoke.textContent = 'Revoke';
     revoke.setAttribute('aria-label', `Revoke link ${i + 1}`);
     revoke.addEventListener('click', async () => {
-      if (revoke.disabled) return;
+      if (signal.aborted || revoke.disabled) return;
       const done = busy(revoke, 'Revoking…');
       show(error, false);
       try {
         await revokeRecipient(id, token, i);
+        if (signal.aborted || deleted) return;
         announce(`Link ${i + 1} revoked.`);
       } catch (e) {
+        if (signal.aborted || deleted) return;
         done();
         error.textContent = e instanceof ApiError && e.status === 409
           ? 'The paste is busy. Try again in a moment.'
@@ -106,8 +119,9 @@ function renderRecipients(id: string, token: string, list: RecipientState[]): vo
       }
       try {
         const list = await fetchRecipients(id, token);
-        if (!deleted) renderRecipients(id, token, list);
+        if (!deleted && !signal.aborted) renderRecipients(id, token, list, signal);
       } catch (e) {
+        if (signal.aborted || deleted) return;
         // Revoking the last open link deletes the paste.
         if (e instanceof ApiError && e.status === 404) {
           showDeleted();
